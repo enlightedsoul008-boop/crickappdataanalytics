@@ -313,9 +313,15 @@
     });
 
     if (S.n >= 5 && sp.k > 1) {
+      // smoothed rate so 1/1 does not outrank 30/45; ties → more matches
+      const sc = e => (e.c + 1) / (e.n + 2);
       let best = -1;
-      S.ex.forEach((e, i) => { if (isOpen(P[i]) && e.n && (best < 0 || e.c / e.n > S.ex[best].c / S.ex[best].n)) best = i; });
-      if (best >= 0) out.push(`Open experts me best: ${names[best]} (${pc(S.ex[best].c / S.ex[best].n)}) ne ${tn[P[best]]} bola.`);
+      S.ex.forEach((e, i) => {
+        if (!isOpen(P[i]) || !e.n) return;
+        const b = S.ex[best];
+        if (best < 0 || sc(e) > sc(b) || (sc(e) === sc(b) && e.n > b.n)) best = i;
+      });
+      if (best >= 0) out.push(`Open experts me best: ${names[best]} (${pc(S.ex[best].c / S.ex[best].n)}, ${S.ex[best].c}/${S.ex[best].n}) ne ${tn[P[best]]} bola.`);
     }
     return out;
   }

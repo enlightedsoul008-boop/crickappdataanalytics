@@ -11,6 +11,7 @@
     --good: #2fbf71; --bad: #ef5350; --warn: #f5a524;
     --e0: #4f8cff; --e1: #b26bff; --e2: #22c3a6; --e3: #ff8a4c; --e4: #ff5d8f;
     --e5: #e3c84a; --e6: #6fd47e; --e7: #4cc9f0; --e8: #a3a8ff; --e9: #c9a27e;
+    --t0: #4f8cff; --t1: #ff8a4c; /* team 1 / team 2 in the Why? pictures */
     --radius: 14px;
   }
   * { box-sizing: border-box; }
@@ -123,6 +124,48 @@
   tr.det > td { white-space: normal; background: var(--panel2) !important; }
   /* the table scrolls sideways when there are many experts: keep the details inside the visible part */
   .detbox { position: sticky; left: 10px; width: min(720px, calc(100vw - 90px)); }
+  /* Why? panel */
+  .wy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 0; min-width: 0; }
+  .wy-sec, .wy-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+  .wy-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: 700; color: var(--mut); margin-bottom: 8px; }
+  .wy-teams { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; }
+  .wy-teams > span:not(.wy-mid) { opacity: .5; } .wy-teams > span.on { opacity: 1; }
+  .wy-mid { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; font-size: 12px; }
+  .wy-split { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--panel3); margin: 8px 0; }
+  .wy-split i { display: block; height: 100%; }
+  .wy-b { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; background: var(--panel3); font-weight: 700; }
+  .av { width: 22px; height: 22px; flex: none; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; background: var(--ec); margin-right: 2px; }
+  .wy-row { display: grid; grid-template-columns: 18px minmax(0, 150px) minmax(60px, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; font-size: 13px; }
+  .wy-row.cut { border-top: 1px dashed var(--line); margin-top: 4px; padding-top: 8px; }
+  .wy-nm { display: flex; align-items: center; gap: 6px; min-width: 0; } .wy-nm b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wy-st { font-size: 11px; font-weight: 800; white-space: nowrap; }
+  .wy-num { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .gbar { position: relative; height: 10px; border-radius: 5px; background: var(--panel3); overflow: hidden; }
+  .gbar i { display: block; height: 100%; border-radius: 5px; }
+  .gbar::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--text); opacity: .35; } /* 50% mark */
+  .stack { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--panel3); min-width: 50px; flex: 1; }
+  .stack i { display: block; height: 100%; }
+  .wy-top { display: inline-flex; align-items: center; gap: 6px; min-width: 140px; }
+  .wy-paid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .wy-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 4px; border-radius: 999px; background: var(--panel3); font-size: 12px; opacity: .75; }
+  .wy-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+  .wy-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+  .wy-th { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; font-weight: 700; font-size: 13px; margin-bottom: 8px; min-height: 22px; }
+  .wy-tile .stack { flex: none; }
+  .wy-leg { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .wy-mrow { display: grid; grid-template-columns: minmax(0, 140px) 1fr 38px; gap: 10px; align-items: center; padding: 3px 0; font-size: 12px; }
+  .wy-mn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dv { display: grid; grid-template-columns: 1fr 1fr; height: 10px; }
+  .dvl, .dvr { display: flex; background: var(--panel3); overflow: hidden; }
+  .dvl { justify-content: flex-end; border-radius: 5px 0 0 5px; } .dvr { border-radius: 0 5px 5px 0; border-left: 2px solid var(--text); }
+  .dvl i { background: var(--t0); } .dvr i { background: var(--t1); }
+  @media (max-width: 760px) {
+    .detbox { width: 100%; max-width: 100%; position: static; }
+    #tbl tr.det > td { padding: 8px; min-width: 0; max-width: 100%; overflow: hidden; }
+    .wy-top { min-width: 110px; }
+    .wy-row { grid-template-columns: 16px minmax(0, 1fr) minmax(50px, 1fr) auto; gap: 8px; }
+    .wy-mrow { grid-template-columns: minmax(0, 96px) 1fr 34px; }
+  }
   .ok { color: var(--good); } .no { color: var(--bad); }
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .4px; }
   .STRONG { background: rgba(47,191,113,.16); color: var(--good); }
@@ -230,7 +273,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20.4</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -277,7 +320,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20.4</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -333,8 +376,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=20"></script>
-<script src="firebase-config.js?v=20"></script>
+<script src="engine.js?v=20.4"></script>
+<script src="firebase-config.js?v=20.4"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -352,7 +395,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, setPersistence,
          browserLocalPersistence, browserSessionPersistence, EmailAuthProvider,
          reauthenticateWithCredential } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, deleteField } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 window.__appStarted = true;
 const E = window.Engine;
@@ -596,7 +639,7 @@ function startSync() {
 }
 function stopSync() {
   clearTimeout(loadTimer);
-  unlockedUntil = 0; unlockedRows.clear();
+  unlockedUntil = 0; unlockedRows.clear(); lockTried.clear();
   unsubs.forEach(u => u()); unsubs = [];
   state = { experts: defaultExperts(), matches: [] };
   rawMatches = []; serverExperts = null; gone = [];
@@ -633,13 +676,13 @@ function lockOpenMatches() {
   if (!user || !R) return;
   const todo = state.matches.filter(m => m.result === null && !m.sys && m.preds.some(E.isOpen) && !lockTried.has(m.id));
   if (!todo.length) return;
-  const order = ids();
-  const ops = todo.map(m => {
+  // only the sys field is written: a winner entered meanwhile on another device is never overwritten.
+  // One write per match, so a match deleted meanwhile fails alone and never blocks the others.
+  todo.forEach(m => {
     lockTried.add(m.id);
-    const doc = toDoc({ ...m, sys: makeSys(E.predictWith(R, m, names())) }, order);
-    return b => b.set(matchDoc(m.id), doc);
+    const sys = readSys(makeSys(E.predictWith(freezeContext(m), m, names())));
+    if (sys) updateDoc(matchDoc(m.id), { sys }).catch(e => console.error(e));
   });
-  write(runBatches(ops));
 }
 
 // Removes every trace of deleted experts from the matches. A match left with no open prediction from
@@ -657,9 +700,13 @@ async function purgeGone() {
     const id = String(d.id);
     if (!Object.keys(picks2).some(k => keepIds.has(k) && E.isOpen(picks2[k]))) ops.push(b => b.delete(matchDoc(id)));
     else {
-      // keep the locked pick (it is history), but drop its reason texts: they can carry the deleted name
+      // keep the locked pick (it is history), but drop its reason texts: they can carry the deleted name.
+      // Only these fields are written, so a winner entered meanwhile on another device stays.
       const sys = readSys(d.sys);
-      ops.push(b => b.set(matchDoc(id), { ...baseFields(d), picks: picks2, rev: rev2, ...(sys ? { sys: { ...sys, insights: [] } } : {}) }));
+      // old positional fields (preds / revealed) still hold the deleted expert's picks: remove them too
+      const legacy = 'preds' in d || 'revealed' in d ? { preds: deleteField(), revealed: deleteField() } : {};
+      const sysField = sys ? { sys: { ...sys, insights: [] } } : 'sys' in d ? { sys: deleteField() } : {};
+      ops.push(b => b.update(matchDoc(id), { picks: picks2, rev: rev2, ...legacy, ...sysField }));
     }
   });
   purging = true;
@@ -848,26 +895,46 @@ function renderPreview() {
     return;
   }
   const m = { t1, t2, preds: formPredsForSave() };
-  const pr = E.predictWith(previewContext(), m, names());
+  const kept = keptPrediction();
+  const pr = kept || E.predictWith(previewContext(), m, names());
   const tn = [t1, t2];
   box.className = 'reco live';
   box.innerHTML = `
     <div class="lbl">System Recommendation</div>
-    <div class="big">👉 ${esc(tn[pr.pick])} <span class="pill ${pr.verdict}">${pr.verdict}</span></div>
+    <div class="big">👉 ${esc(tn[pr.pick])} <span class="pill ${pr.verdict}">${pr.verdict}</span>${kept ? ' <span title="locked">🔒</span>' : ''}</div>
     <div class="meter"><i style="width:${(pr.conf * 100).toFixed(1)}%"></i></div>
     <div class="small"><b>${pct(pr.conf)}</b> confidence ${verdictNote(pr.verdict)}</div>
-    <ul class="ins">${pr.insights.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+    <ul class="ins">${(pr.insights || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
 
-// When editing an existing match, predict it only from the matches before it (same as its table row),
-// otherwise the preview would "know" this match's own result.
-let previewCache = { id: null, src: null, ctx: null };
+// While editing with the expert calls unchanged, saving keeps the pick the match already has (see submitForm),
+// so the preview shows exactly that pick instead of a fresh one.
+function keptPrediction() {
+  if (!form.editId) return null;
+  const cur = state.matches.find(x => x.id === form.editId);
+  if (!cur) return null;
+  const swapped = E.norm($('#t1').value) === E.norm(cur.t2) && E.norm($('#t2').value) === E.norm(cur.t1);
+  const flip = p => (E.isOpen(p) ? 1 - p : p);
+  if (JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) !== JSON.stringify(formPredsForSave())) return null;
+  if (cur.sys) return swapped ? flipSys(cur.sys) : cur.sys;
+  if (cur.result === null) return null; // a pending match without a lock gets one on save
+  // a settled match from before pick-locking: scored fairly from the days before its (edited) date
+  const date = $('#date').value || today(), N = names(), m = { ...cur, t1: $('#t1').value.trim(), t2: $('#t2').value.trim(), preds: formPredsForSave() };
+  return E.predictWith(E.run(state.matches.filter(x => x.date < date), N), m, N);
+}
+
+// The preview while editing uses exactly the knowledge the saved pick will be locked with
+// (freezeContext), at the date currently typed in the form.
+// a new match is entered after everything else (seq = now), so it sorts last on its date
+const NEW_SEQ = Number.MAX_SAFE_INTEGER;
+let previewCache = { key: '', src: null, ctx: null };
 function previewContext() {
-  if (!form.editId) return R;
-  const idx = state.matches.findIndex(x => x.id === form.editId);
-  if (idx < 0) return R;
-  if (previewCache.id !== form.editId || previewCache.src !== state.matches) {
-    previewCache = { id: form.editId, src: state.matches, ctx: E.run(state.matches.slice(0, idx), names()) };
+  const date = $('#date').value || today();
+  const cur = form.editId ? state.matches.find(x => x.id === form.editId) : null;
+  const m = cur ? { ...cur, date } : { id: '￿', seq: NEW_SEQ, date, result: null };
+  const key = m.id + '|' + date + '|' + names().join('|');
+  if (previewCache.key !== key || previewCache.src !== state.matches || previewCache.R !== R) {
+    previewCache = { key, src: state.matches, R, ctx: freezeContext(m) };
   }
   return previewCache.ctx;
 }
@@ -887,12 +954,14 @@ function resetForm() {
   renderPickers();
 }
 
-// knowledge to lock a pick with: an open match uses everything known now; a settled one only the matches
-// before it, so it can never "know" its own result
+// Knowledge to lock a pick with: only the matches that come before this one (by its own, possibly just
+// edited, date). So a pick never "knows" its own result, and an old match added later never "knows" the
+// results of matches played after it. For a normal match of today this is simply everything known now (R).
+const learnOrder = (a, b) => String(a.date).localeCompare(String(b.date)) || (a.seq - b.seq) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 function freezeContext(m) {
-  if (m.result === null) return R;
-  const idx = state.matches.findIndex(x => x.id === m.id);
-  return E.run(state.matches.slice(0, idx < 0 ? state.matches.length : idx), names());
+  const before = x => x.id !== m.id && learnOrder(x, m) < 0;
+  if (state.matches.every(x => x.id === m.id || !E.isDone(x) || before(x))) return R; // same knowledge as R
+  return E.run(state.matches.filter(before), names());
 }
 
 async function submitForm() {
@@ -917,11 +986,14 @@ async function submitForm() {
     const flip = p => (E.isOpen(p) ? 1 - p : p);
     const sameCall = JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) === JSON.stringify(data.preds);
     // same expert calls (only names / date / note / revealed changed) → keep the pick that was shown;
+    // a settled match from before pick-locking keeps being scored the fair way (no new lock);
     // corrected calls → lock again, from what was known before this match only
-    m.sys = cur.sys && sameCall ? (swapped ? flipSys(cur.sys) : cur.sys) : makeSys(E.predictWith(freezeContext(cur), m, names()));
+    if (sameCall && cur.sys) m.sys = swapped ? flipSys(cur.sys) : cur.sys;
+    else if (sameCall && cur.result !== null) m.sys = null;
+    else m.sys = makeSys(E.predictWith(freezeContext(m), m, names()));
   } else {
     m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), seq: Date.now(), result: null, ...data };
-    m.sys = makeSys(E.predictWith(R, m, names())); // exactly what the preview box showed
+    m.sys = makeSys(E.predictWith(freezeContext({ ...m, id: '￿', seq: NEW_SEQ }), m, names())); // exactly what the preview box showed
   }
   write(setDoc(matchDoc(m.id), toDoc(m, ids())));
   resetForm();
@@ -984,8 +1056,14 @@ function fairHistory() {
 function renderKpis() {
   const S = R.S, N = names(), pendingN = state.matches.filter(m => m.result === null).length;
   const abdN = state.matches.filter(m => m.result === 'NR').length;
+  // smoothed rate so a new expert at 1/1 does not outrank 30/45; ties → more matches
+  const sc = e => (e.c + 1) / (e.n + 2);
   let best = -1;
-  S.ex.forEach((e, i) => { if (e.n && (best < 0 || e.c / e.n > S.ex[best].c / S.ex[best].n)) best = i; });
+  S.ex.forEach((e, i) => {
+    if (!e.n) return;
+    const b = S.ex[best];
+    if (best < 0 || sc(e) > sc(b) || (sc(e) === sc(b) && e.n > b.n)) best = i;
+  });
   const hi = EV.buckets.filter(b => b.lab === 'STRONG' || b.lab === 'GOOD');
   const hiC = hi.reduce((a, b) => a + b.c, 0), hiN = hi.reduce((a, b) => a + b.n, 0);
   const gain = EV.decisive ? (EV.sysOnDecisive - EV.majC) / EV.decisive : NaN;
@@ -994,7 +1072,7 @@ function renderKpis() {
     k('var(--mut)', '🗂️', 'Completed Matches', EV.n, `${pendingN} pending${abdN ? ` · ${abdN} abandoned` : ''}`) +
     k('var(--acc)', '🤖', 'System Accuracy', pct(EV.sys / EV.n), EV.n ? `${EV.sys}/${EV.n} sahi` : '—') +
     k('var(--warn)', '👥', 'Majority Accuracy', pct(EV.majC / EV.decisive), EV.decisive ? `System same matches pe ${pct(EV.sysOnDecisive / EV.decisive)} <b class="${gain >= 0 ? 'ok' : 'no'}">(${gain >= 0 ? '+' : ''}${(gain * 100).toFixed(1)})</b>` : '—') +
-    k(best >= 0 ? `var(--e${best})` : 'var(--mut)', '🏆', 'Best Expert', best >= 0 ? esc(N[best]) : '—', best >= 0 ? `${pct(S.ex[best].c / S.ex[best].n)} (${S.ex[best].c}/${S.ex[best].n})` : '—') +
+    k(best >= 0 ? `var(--e${best % 10})` : 'var(--mut)', '🏆', 'Best Expert', best >= 0 ? esc(N[best]) : '—', best >= 0 ? `${pct(S.ex[best].c / S.ex[best].n)} (${S.ex[best].c}/${S.ex[best].n})` : '—') +
     k('var(--good)', '🎯', 'High-Confidence Accuracy', pct(hiC / hiN), `STRONG + GOOD picks: ${hiC}/${hiN}`);
 }
 
@@ -1050,66 +1128,119 @@ function renderTable() {
   $('#tbl').innerHTML = h + '</tbody>';
 }
 
-// Expert records as they stood when this match was decided: today's for an open match,
-// only the matches before it for a settled one (so the list never "knows" this match's own result).
-let beforeCache = { src: null, map: new Map() };
+// Expert records from the same knowledge the pick was locked with (freezeContext): only the matches before
+// this one. A settled match from before pick-locking was scored from EARLIER days only (fairHistory).
+let beforeCache = { src: null, R: null, map: new Map() };
 function statsAt(m) {
-  if (m.result === null) return R.S;
-  if (beforeCache.src !== state.matches) beforeCache = { src: state.matches, map: new Map() };
+  if (beforeCache.src !== state.matches || beforeCache.R !== R) beforeCache = { src: state.matches, R, map: new Map() };
   if (!beforeCache.map.has(m.id)) {
-    const idx = state.matches.findIndex(x => x.id === m.id);
-    beforeCache.map.set(m.id, E.run(state.matches.slice(0, idx < 0 ? state.matches.length : idx), names()).S);
+    const fair = !m.sys && m.result !== null;
+    beforeCache.map.set(m.id, fair ? E.run(state.matches.filter(x => x.date < m.date), names()).S : freezeContext(m).S);
   }
   return beforeCache.map.get(m.id);
 }
-// Top 6 experts (by record) among those with an open pick in this match, and where their majority lies.
-function topExpertsHtml(pred, m) {
-  const N = names(), tn = [m.t1, m.t2], S = statsAt(m);
-  // ranked on a smoothed rate, so 1/1 does not outrank 30/45; ties → more matches first
-  const score = e => (e.c + 1) / (e.n + 2);
-  const list = m.preds.map((p, i) => ({ i, p, e: S.ex[i] })).filter(x => E.isOpen(x.p))
-    .sort((a, b) => score(b.e) - score(a.e) || b.e.n - a.e.n).slice(0, 6);
-  if (!list.length) return '';
-  const v = [0, 0];
-  list.forEach(x => { v[x.p]++; });
-  const maj = v[0] > v[1] ? 0 : v[1] > v[0] ? 1 : null;
-  const rows = list.map((x, k) => `<tr><td class="mut">${k + 1}</td>
-    <td style="${ec(x.i)}"><span class="dot"></span><b>${esc(N[x.i])}</b></td>
-    <td>${x.e.n ? `${pct(x.e.c / x.e.n)} <span class="mut small">(${x.e.c}/${x.e.n})</span>` : '<span class="mut">—</span>'}${x.e.n < 5 ? ' <span class="small" style="color:var(--warn)">kam data</span>' : ''}</td>
-    <td><span class="chip">${esc(tn[x.p])}</span></td></tr>`).join('');
-  const verdict = maj === null
-    ? `Top ${list.length} me barabar: <b>${v[0]}–${v[1]}</b>`
-    : `Top ${list.length} me majority: <b>${esc(tn[maj])}</b> (${v[maj]}–${v[1 - maj]})`;
-  const vsSystem = maj === null ? '' : maj === pred.pick
-    ? ' · system bhi isi taraf hai'
-    : ` · <b style="color:var(--warn)">⚠️ system (${esc(tn[pred.pick])}) iske opposite hai</b>`;
-  return `<div style="margin:10px 0 4px"><b>🏅 Top experts (accuracy high → low)</b>
-    <span class="mut small">· sirf open prediction wale · ${m.result === null ? 'aaj tak ka record' : 'is match se pehle tak ka record'}</span></div>
-    <table style="max-width:640px"><thead><tr><th>#</th><th>Expert</th><th>Accuracy</th><th>Pick</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="small" style="margin-top:6px">${verdict}${vsSystem}</div>`;
-}
+/* ---------- Why? panel: everything as pictures ----------
+   Team 1 is always blue (--t0), team 2 always orange (--t1): every bar takes the colour of the team it backs. */
+const TC = ['var(--t0)', 'var(--t1)'];
+const pc0 = x => Math.round(x * 100) + '%';
+const miniAv = (i, N) => `<span class="av" style="${ec(i)}" title="${esc(N[i])}">${esc(initial(N[i]))}</span>`;
+const recBar = (c, n, color) => `<div class="gbar"><i style="width:${n ? (c / n * 100).toFixed(1) : 0}%;background:${color}"></i></div>`;
+const stack = (a, b, ca, cb) => `<div class="stack">${a + b ? `<i style="flex:${a};background:${ca}"></i><i style="flex:${b};background:${cb}"></i>` : ''}</div>`;
+const tile = (head, body) => `<div class="wy-tile"><div class="wy-th">${head}</div>${body}</div>`;
 
 function detailsHtml(pred, m, full) {
-  const tn = [m.t1, m.t2];
-  const rows = E.MODELS.map(md => {
-    const p = pred.probs[md.id], pk = p >= 0.5 ? 0 : 1;
-    return `<tr><td>${md.name}</td><td>${esc(tn[pk])} ${pct(Math.max(p, 1 - p))}</td>
-      <td><div class="bar"><i style="width:${(pred.w[md.id] * 100).toFixed(1)}%"></i></div></td><td>${pct(pred.w[md.id])}</td></tr>`;
-  }).join('');
-  let head = '';
-  if (pred.fair) head = '<div class="small mut">ℹ️ Ye match pick-lock aane se pehle ka hai. Imaandaar ginti ke liye iski pick sirf pichhle dinon ke matches se nikali gayi hai.</div>';
-  if (pred.locked) {
-    const when = typeof pred.locked === 'number' ? new Date(pred.locked).toLocaleString() : '';
-    head = `<div class="small">🔒 Ye pick match add karte waqt lock hui thi${when ? ` (${esc(when)})` : ''}. Baad ke results isse nahi badalte.</div>`;
-    if (m.result === null) {
-      const now = E.predictWith(R, m, names());
-      head += now.pick === pred.pick
-        ? `<div class="small mut">📈 Latest data se bhi system yahi bolta hai: <b>${esc(tn[now.pick])}</b> (${pct(now.conf)}).</div>`
-        : `<div class="small" style="color:var(--warn)">📈 Naye results ke baad system ab <b>${esc(tn[now.pick])}</b> (${pct(now.conf)}) bolta hai — lekin is match ki locked pick <b>${esc(tn[pred.pick])}</b> hi ginegi.</div>`;
-    }
+  if (!full) return ''; // built only when opened (it may need a history replay)
+  const S = statsAt(m), N = names(), tn = [m.t1, m.t2], done = E.isDone(m), P = m.preds;
+
+  // 1. decision: team 1 vs team 2 chance
+  const p0 = typeof pred.p === 'number' && isFinite(pred.p) ? pred.p : (pred.pick === 0 ? pred.conf : 1 - pred.conf);
+  let badges = '';
+  if (pred.locked) badges += `<span class="wy-b" title="${typeof pred.locked === 'number' ? esc(new Date(pred.locked).toLocaleString()) : ''}">🔒</span>`;
+  if (pred.fair) badges += '<span class="wy-b">🕘</span>';
+  if (pred.locked && m.result === null) {
+    const now = E.predictWith(R, m, N);
+    if (now.pick !== pred.pick) badges += `<span class="wy-b" style="color:var(--warn)">📈 <b style="color:${TC[now.pick]}">${esc(tn[now.pick])}</b> ${pc0(now.conf)}</span>`;
   }
-  return `<div class="detbox">${head}${full ? topExpertsHtml(pred, m) : ''}<ul class="ins">${pred.insights.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-    <table style="margin-top:8px;max-width:640px"><thead><tr><th>Model</th><th>Says</th><th>Weight</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  if (done) badges += pred.pick === m.result ? '<span class="wy-b ok">✔</span>' : '<span class="wy-b no">✘</span>';
+  const dec = `<div class="wy-sec">
+    <div class="wy-teams">${[0, 1].map(k => `<span class="${pred.pick === k ? 'on' : ''}" style="color:${TC[k]}">${pred.pick === k ? '👉 ' : ''}${esc(tn[k])}${done && m.result === k ? ' 🏆' : ''}</span>`).join('')}</div>
+    <div class="wy-split"><i style="width:${(p0 * 100).toFixed(1)}%;background:var(--t0)"></i><i style="width:${((1 - p0) * 100).toFixed(1)}%;background:var(--t1)"></i></div>
+    <div class="wy-teams"><b>${pc0(p0)}</b><span class="wy-mid"><span class="pill ${pred.verdict}">${pred.verdict}</span>${badges}</span><b>${pc0(1 - p0)}</b></div>
+  </div>`;
+
+  // 2. experts ranked by record (smoothed, so 1/1 does not outrank 30/45), bar = accuracy, colour = team backed
+  const sc = e => (e.c + 1) / (e.n + 2);
+  const open = P.map((_, i) => i).filter(i => E.isOpen(P[i])).sort((a, b) => sc(S.ex[b]) - sc(S.ex[a]) || S.ex[b].n - S.ex[a].n);
+  const top = open.slice(0, 6), v = [0, 0];
+  top.forEach(i => { v[P[i]]++; });
+  const row = (i, k) => {
+    const e = S.ex[i], p = P[i];
+    const st = e.streak >= 3 ? `<span class="wy-st">🔥${e.streak}</span>` : e.streak <= -3 ? `<span class="wy-st">❄️${-e.streak}</span>` : '';
+    return `<div class="wy-row${k === 6 ? ' cut' : ''}"><span class="mut">${k + 1}</span>
+      <span class="wy-nm">${miniAv(i, N)}<b>${esc(N[i])}</b>${st}</span>
+      ${recBar(e.c, e.n, TC[p])}
+      <span class="wy-num">${e.n ? pc0(e.c / e.n) : '—'} <span class="mut">${e.c}/${e.n}</span>${done ? (p === m.result ? ' <span class="ok">✔</span>' : ' <span class="no">✘</span>') : ''}</span></div>`;
+  };
+  const paid = P.map((_, i) => i).filter(i => E.isPaid(P[i]));
+  const paidHtml = paid.length ? `<div class="wy-paid">${paid.map(i => {
+    const rv = m.revealed && m.revealed[i];
+    return `<span class="wy-chip">💰 ${miniAv(i, N)}${esc(N[i])}${rv === 0 || rv === 1 ? ` <i class="wy-dot" style="background:${TC[rv]}"></i>` : ''}</span>`;
+  }).join('')}</div>` : '';
+  const exp = `<div class="wy-sec">
+    <div class="wy-h"><span>🏅 Experts</span><span class="wy-top">Top ${top.length} <b style="color:var(--t0)">${v[0]}</b>${stack(v[0], v[1], 'var(--t0)', 'var(--t1)')}<b style="color:var(--t1)">${v[1]}</b></span></div>
+    ${open.map(row).join('')}${paidHtml}
+  </div>`;
+
+  // 3. split memory: in past matches with this same split, how each expert did on the side they are on now
+  //    (this is the record the "Majority / Minority Role" model uses)
+  const sp = E.splitOf(P), s = S.split[sp.key];
+  const sideIc = { maj: '👥', min: '👤', tie: '⚖️', solo: '1️⃣' };
+  const splitRows = open.map(i => ({ i, ro: E.roleOf(P, i) })).map(x => ({ ...x, r: S.ex[x.i].role[x.ro.key] || { c: 0, n: 0 } }))
+    .sort((a, b) => (b.r.c + 1) / (b.r.n + 2) - (a.r.c + 1) / (a.r.n + 2) || b.r.n - a.r.n);
+  const splitSec = `<div class="wy-sec">
+    <div class="wy-h"><span>⚖️ ${sp.key}${sp.majTeam !== null ? ` <i class="wy-dot" style="background:${TC[sp.majTeam]}"></i>` : ''}</span>
+      ${sp.majTeam !== null && s && s.n ? `<span class="wy-top">👥 <b>${s.c}</b>${stack(s.c, s.n - s.c, 'var(--good)', 'var(--warn)')}<b>${s.n - s.c}</b> 👤</span>` : ''}</div>
+    ${splitRows.map(({ i, ro, r }) => `<div class="wy-row"><span>${sideIc[ro.cat]}</span>
+      <span class="wy-nm">${miniAv(i, N)}<b>${esc(N[i])}</b></span>
+      ${recBar(r.c, r.n, TC[P[i]])}
+      <span class="wy-num">${r.n ? pc0(r.c / r.n) : '—'} <span class="mut">${r.c}/${r.n}</span></span></div>`).join('')}
+  </div>`;
+
+  // 4. history tiles for this exact situation
+  const tiles = [];
+  const pt = S.pattern[E.patternKey(P)];
+  if (open.length > 1 && pt && pt.n) {
+    const f = P.find(E.isOpen), A = open.filter(i => P[i] === f), B = open.filter(i => P[i] !== f);
+    tiles.push(tile(`🧩 ${A.map(i => miniAv(i, N)).join('')}${B.length ? ' <span class="mut">vs</span> ' + B.map(i => miniAv(i, N)).join('') : ''}`,
+      `${stack(pt.c, pt.n - pt.c, TC[f], B.length ? TC[1 - f] : 'var(--panel3)')}<div class="wy-leg"><b style="color:${TC[f]}">${pt.c}</b><b style="color:${B.length ? TC[1 - f] : 'var(--mut)'}">${pt.n - pt.c}</b></div>`));
+  }
+  let bp = null;
+  for (const i of open) for (const j of open) {
+    if (j <= i || P[i] !== P[j]) continue;
+    const g = S.agree[i][j];
+    if (g.n >= 5 && (!bp || g.c / g.n > bp.g.c / bp.g.n)) bp = { i, j, g };
+  }
+  if (bp) tiles.push(tile(`🤝 ${miniAv(bp.i, N)}${miniAv(bp.j, N)}`,
+    `${recBar(bp.g.c, bp.g.n, TC[P[bp.i]])}<div class="wy-leg"><b>${pc0(bp.g.c / bp.g.n)}</b><span class="mut">${bp.g.c}/${bp.g.n}</span></div>`));
+  open.forEach(i => {
+    const ro = E.roleOf(P, i), r = S.ex[i].cat.min;
+    if (ro.cat !== 'min' || ro.agree !== 1) return;
+    tiles.push(tile(`👤 ${miniAv(i, N)} <i class="wy-dot" style="background:${TC[P[i]]}"></i>`,
+      `${recBar(r ? r.c : 0, r ? r.n : 0, TC[P[i]])}<div class="wy-leg"><b>${r && r.n ? pc0(r.c / r.n) : '—'}</b><span class="mut">${r ? r.c : 0}/${r ? r.n : 0}</span></div>`));
+  });
+  const hist = tiles.length ? `<div class="wy-tiles">${tiles.join('')}</div>` : '';
+
+  // 5. internal models: bar grows toward the team the model backs; faded = low weight
+  const wmax = Math.max(...E.MODELS.map(md => pred.w[md.id] || 0)) || 1;
+  const models = `<div class="wy-sec"><div class="wy-h"><span>🧠 Models</span><span><b style="color:var(--t0)">${esc(tn[0])}</b> ◀ ▶ <b style="color:var(--t1)">${esc(tn[1])}</b></span></div>
+    ${E.MODELS.map(md => {
+      const p = pred.probs[md.id], d = Math.min(1, Math.abs(p - 0.5) * 2) * 100, w = pred.w[md.id] || 0;
+      return `<div class="wy-mrow" style="opacity:${(0.35 + 0.65 * w / wmax).toFixed(2)}"><span class="wy-mn">${md.name}</span>
+        <div class="dv"><div class="dvl"><i style="width:${p > 0.5 ? d.toFixed(1) : 0}%"></i></div><div class="dvr"><i style="width:${p < 0.5 ? d.toFixed(1) : 0}%"></i></div></div>
+        <span class="wy-num mut">${pc0(w)}</span></div>`;
+    }).join('')}</div>`;
+
+  return `<div class="detbox wy">${dec}${exp}${splitSec}${hist}${models}</div>`;
 }
 
 function renderExperts() {
@@ -1223,7 +1354,14 @@ $('#pickers').addEventListener('click', e => {
 function renameExpert(id, value) {
   const ex = state.experts.find(x => x.id === id);
   if (!ex) return false;
-  ex.name = String(value).slice(0, 30);
+  const nm = String(value).slice(0, 30), N = names(), k = state.experts.indexOf(ex);
+  const shown = nm.trim() || defaultName(k); // an empty name is shown as its default letter
+  if (state.experts.some((x, i) => x.id !== id && E.norm(N[i]) === E.norm(shown))) {
+    alert(`"${shown}" naam ka expert pehle se hai.`);
+    expertsChanged(); // puts the last saved name back
+    return false;
+  }
+  ex.name = nm;
   serverExperts = state.experts.map(x => ({ ...x }));
   return true;
 }
@@ -1245,6 +1383,7 @@ $('#pickers').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.closest('input[data-name]')) e.target.blur();
 });
 ['#t1', '#t2'].forEach(s => $(s).addEventListener('input', () => { updatePickerTeams(); teamHint(s.slice(1)); }));
+['change', 'input'].forEach(ev => $('#date').addEventListener(ev, () => renderPreview())); // date decides which matches came before
 
 /* ---------- team name check ----------
    The team-specific model learns per team name, so "SUDUR" and "SUDUR PASCHIM ROYALS" would be two teams.
@@ -1394,12 +1533,17 @@ function requirePassword(msg, force) {
   });
 }
 
-$('#tbl').addEventListener('change', e => {
+$('#tbl').addEventListener('change', async e => {
   const sel = e.target.closest('select[data-res]');
   if (!sel) return;
   const id = sel.dataset.res, m = state.matches.find(x => x.id === id);
   if (!m) return;
   const result = sel.value === '' ? null : sel.value === 'NR' ? 'NR' : +sel.value;
+  // a settled match whose unlock window ran out while its dropdown was still on screen
+  if (m.result !== null && Date.now() >= unlockedUntil && !(await requirePassword('Final winner badalne ke liye'))) {
+    sel.value = String(m.result);
+    return;
+  }
   const label = result === null ? 'Pending (result hatao)' : result === 'NR' ? 'ABANDONED' : [m.t1, m.t2][result];
   if (!confirm(`${m.t1} vs ${m.t2}\nFinal: ${label}\n\nSave karein?${result !== null ? ' Save hone ke baad ye lock ho jayega.' : ''}`)) {
     sel.value = m.result === null ? '' : String(m.result);
@@ -1455,7 +1599,7 @@ $('#fileImport').addEventListener('change', async e => {
   if (!f) return;
   let b;
   try { b = normalizeBackup(JSON.parse(await f.text())); } catch (err) { return alert('Invalid backup file.'); }
-  if (state.matches.some(m => m.result !== null) && !(await requirePassword('Restore se saare settled matches badal jayenge'))) return;
+  if (state.matches.some(m => m.result !== null) && !(await requirePassword('Restore se saare settled matches badal jayenge', true))) return;
   if (!confirm(`${b.experts.length} experts aur ${b.docs.length} matches server pe restore honge, current server data replace hoga. Continue?`)) return;
   resetForm();
   replaceAll(b.experts, b.docs);
@@ -1475,7 +1619,7 @@ $('#btnCsv').addEventListener('click', () => {
   download(`cricket-predictor-${today()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
 });
 $('#btnReset').addEventListener('click', async () => {
-  if (state.matches.some(m => m.result !== null) && !(await requirePassword('Reset se saare settled matches delete honge'))) return;
+  if (state.matches.some(m => m.result !== null) && !(await requirePassword('Reset se saare settled matches delete honge', true))) return;
   if (!confirm('Server se SAARE matches aur experts ka poora data delete ho jayega. Naam bhi A–F ho jayenge. Ye wapas nahi aayega, pehle Backup le lo. Pakka reset karna hai?')) return;
   resetForm();
   replaceAll(defaultExperts(), []);
