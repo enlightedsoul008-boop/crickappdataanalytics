@@ -140,6 +140,9 @@
   .wy-row.on { background: var(--panel3); border-radius: 8px; padding-left: 4px; padding-right: 4px; }
   .wy-badges { justify-content: flex-start; margin: 4px 0 10px; }
   .wy .big { font-size: 22px; font-weight: 800; }
+  .wy-andaza { margin-top: 12px; padding: 12px; border-radius: 10px; border: 1px dashed var(--acc2); background: rgba(123,92,255,.06); }
+  .wy-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 6px 14px; margin-top: 10px; font-size: 12px; }
+  .wy-facts span { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .reco .wy-row { font-size: 14px; }
   .wy-nm { display: flex; align-items: center; gap: 6px; min-width: 0; } .wy-nm b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wy-st { font-size: 11px; font-weight: 800; white-space: nowrap; }
@@ -277,7 +280,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v31 · 2 Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v32 · 2 Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -324,7 +327,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v31 · 2 Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v32 · 2 Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -377,8 +380,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=31"></script>
-<script src="firebase-config.js?v=31"></script>
+<script src="engine.js?v=32"></script>
+<script src="firebase-config.js?v=32"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -1158,8 +1161,31 @@ function decisionHtml(pred, m, S) {
     const rv = m.revealed && m.revealed[i];
     return `<span class="wy-chip">💰 ${miniAv(i, N)}${esc(N[i])}${rv === 0 || rv === 1 ? ` <i class="wy-dot" style="background:${TC[rv]}"></i>` : ''}</span>`;
   }).join('')}</div>` : '';
+  const andaza = pred.kind === 'solo' && pred.insight ? andazaHtml(pred.insight, m) : '';
   const last = ['leader', 'stay', 'tie'].includes(pred.kind) ? `<div class="wy-leg"><span>🔁 ${validIdx(S.leader, N) ? `${miniAv(S.leader, N)}<b>${esc(N[S.leader])}</b>` : '<span class="mut">—</span>'}</span></div>` : '';
-  return `${head}<div class="wy-mid wy-badges">${badges}</div>${rows}${paidHtml}${last}`;
+  return `${head}<div class="wy-mid wy-badges">${badges}</div>${rows}${paidHtml}${last}${andaza}`;
+}
+
+// 🔮 one expert open, the other paid: the guessed paid team and each team's chance (display only, the pick
+// above always follows the rule). Every bar: team 1 blue on the left, team 2 orange on the right.
+function andazaHtml(ins, m) {
+  const N = names(), tn = [m.t1, m.t2], i = ins.paid, j = ins.open, c = ins.counts;
+  const as0 = p => (ins.team === 0 ? p : 1 - p); // a chance for "j's team" → the chance for team 1
+  const bar = p0 => `<div class="wy-split"><i style="width:${(p0 * 100).toFixed(1)}%;background:var(--t0)"></i><i style="width:${((1 - p0) * 100).toFixed(1)}%;background:var(--t1)"></i></div>
+    <div class="wy-leg"><b style="color:var(--t0)">${esc(tn[0])} ${pc0(p0)}</b><b style="color:var(--t1)">${esc(tn[1])} ${pc0(1 - p0)}</b></div>`;
+  const low = n => (n < 20 ? ' <span style="color:var(--warn)">· kam data</span>' : '');
+  const rec = r => `${r.n ? pc0(r.c / r.n) : '—'} <span class="mut">${r.c}/${r.n}</span>`;
+  return `<div class="wy-andaza">
+    <div class="wy-h"><span>🔮 Andaza</span><span class="mut">🔒 pick nahi badalti</span></div>
+    <div class="wy-th">💰 ${miniAv(i, N)}<b>${esc(N[i])}</b>&nbsp;ka paid?${low(c.paidSame.n)}</div>${bar(as0(ins.qSame))}
+    <div class="wy-th" style="margin-top:10px">🏆 Chance</div>${bar(as0(ins.pTeamJ))}
+    <div class="wy-facts">
+      <span>💰 ${miniAv(i, N)} paid me ${esc(N[j])} jaisa: ${rec(c.paidSame)}</span>
+      <span>🤝 dono same: ${rec(c.same)}</span>
+      <span>💰 ${miniAv(i, N)} paid me sahi: ${rec(c.paidRev)}${low(c.paidRev.n)}</span>
+      <span>👤 ${miniAv(j, N)} akela open sahi: ${rec(c.solo)}${low(c.solo.n)}</span>
+    </div>
+  </div>`;
 }
 
 function detailsHtml(pred, m, full) {
@@ -1219,7 +1245,12 @@ function renderKinds() {
     if (!E.isDone(m) || pred.pick === null || !E.CHOSEN.includes(pred.kind) || !validIdx(pred.follow, N)) return;
     fol[pred.follow].n++; if (pred.pick === m.result) fol[pred.follow].c++;
   });
-  const frows = allIdx().filter(i => fol[i].n).map(i => `<tr><td style="${ec(i)}"><span class="dot"></span>👉 <b>${esc(N[i])}</b></td><td>${fol[i].n}</td><td>${frac(fol[i].c, fol[i].n)}</td></tr>`).join('');
+  let frows = allIdx().filter(i => fol[i].n).map(i => `<tr><td style="${ec(i)}"><span class="dot"></span>👉 <b>${esc(N[i])}</b></td><td>${fol[i].n}</td><td>${frac(fol[i].c, fol[i].n)}</td></tr>`).join('');
+  // the andaza against the rule, on settled one-paid matches, so you can see whether it ever earns the pick
+  const a = EV.andaza;
+  if (a.n) frows += `<tr><td>🔮 Andaza wali team</td><td>${a.n}</td><td>${frac(a.c, a.n)}</td></tr>
+    <tr><td>👤 Open expert ki team (rule)</td><td>${a.n}</td><td>${frac(a.open, a.n)}</td></tr>`;
+  if (a.guessN) frows += `<tr><td>🔮 Paid team ka guess</td><td>${a.guessN}</td><td>${frac(a.guessC, a.guessN)}</td></tr>`;
   $('#kindTbl').innerHTML = rows || frows
     ? `<table><thead><tr><th></th><th>Matches</th><th>Sahi</th></tr></thead><tbody>${rows}${frows}</tbody></table>`
     : '<div class="empty">Abhi data nahi</div>';

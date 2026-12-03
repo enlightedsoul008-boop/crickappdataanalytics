@@ -58,7 +58,32 @@
     for (let i = 0; i < n; i++) ex.push({ c: 0, n: 0, hist: [], streak: 0, paid: 0, paidRev: { c: 0, n: 0 } });
     // pair[i][j]: matches where i and j picked different teams and i was right
     const pair = Array.from({ length: n }, () => Array.from({ length: n }, () => ({ c: 0, n: 0 })));
-    return { size: n, n: 0, ex, pair, leader: null };
+    const grid = () => Array.from({ length: n }, () => Array.from({ length: n }, () => ({ c: 0, n: 0 })));
+    // same[i][j]: matches where both teams are known (revealed paid picks too); c = how often they said the same team
+    // paidSame[i][j]: i was paid (team revealed later) and j open; c = how often i's paid team was j's team
+    // solo[j]: j was the only open expert (the rest paid); c = how often j was right then
+    return { size: n, n: 0, ex, pair, leader: null, same: grid(), paidSame: grid(), solo: Array.from({ length: n }, () => ({ c: 0, n: 0 })) };
+  }
+
+  // ---- "andaza": when one expert is open and the other paid, guess the paid team and each team's chance ----
+  // Display only: the pick itself always follows the rule in decide(). Uses only the matches before this one.
+  const K = 3; // how many matches of evidence the fallback is worth
+  const blend = (c, n, prior) => (c + K * prior) / (n + K);
+  const lap = (c, n) => (c + 1) / (n + 2);
+  function paidInsight(S, P) {
+    const open = P.map((_, i) => i).filter(i => isOpen(P[i])), paid = P.map((_, i) => i).filter(i => isPaid(P[i]));
+    if (open.length !== 1 || paid.length !== 1) return null;
+    const j = open[0], i = paid[0], ps = S.paidSame[i][j], ag = S.same[i][j];
+    const ei = S.ex[i], ej = S.ex[j];
+    const qSame = blend(ps.c, ps.n, lap(ag.c, ag.n));                  // chance i's paid team == j's team
+    const accI = blend(ei.paidRev.c, ei.paidRev.n, lap(ei.c, ei.n));   // i right when paid
+    const accJ = blend(S.solo[j].c, S.solo[j].n, lap(ej.c, ej.n));     // j right when he is the only open one
+    // chance that j's team wins, averaged over i's two possible hidden teams (each expert right with his rate)
+    const bothSay = accI * accJ / (accI * accJ + (1 - accI) * (1 - accJ));
+    const split = accJ * (1 - accI) / (accJ * (1 - accI) + (1 - accJ) * accI);
+    const pTeamJ = qSame * bothSay + (1 - qSame) * split;
+    return { open: j, paid: i, team: P[j], qSame, accI, accJ, pTeamJ,
+      counts: { paidSame: { ...ps }, same: { ...ag }, paidRev: { ...ei.paidRev }, solo: { ...S.solo[j] } } };
   }
 
   // a/b vs c/d without rounding; an expert with no record yet ranks below everybody
@@ -94,9 +119,14 @@
       if (!isOpen(P[i])) { e.paidRev.c += ok; e.paidRev.n++; }
     });
     for (let i = 0; i < S.size; i++) for (let j = 0; j < S.size; j++) {
-      if (i === j || !isOpen(F[i]) || !isOpen(F[j]) || F[i] === F[j]) continue;
+      if (i === j || !isOpen(F[i]) || !isOpen(F[j])) continue;
+      S.same[i][j].n++; if (F[i] === F[j]) S.same[i][j].c++;
+      if (isPaid(P[i]) && isOpen(P[j])) { S.paidSame[i][j].n++; if (F[i] === F[j]) S.paidSame[i][j].c++; }
+      if (F[i] === F[j]) continue;
       S.pair[i][j].n++; if (F[i] === r) S.pair[i][j].c++;
     }
+    const open = P.map((_, i) => i).filter(i => isOpen(P[i]));
+    if (open.length === 1 && P.some(isPaid)) { S.solo[open[0]].n++; if (P[open[0]] === r) S.solo[open[0]].c++; }
     S.n++;
   }
 
@@ -106,6 +136,7 @@
     for (const raw of matches) {
       const m = fit(raw, n);
       const pred = decide(S, m.preds);
+      if (pred.kind === 'solo') pred.insight = paidInsight(S, m.preds); // knowledge before this match only
       rows.push({ m, pred });
       // "who the system went with last time": for a locked match, whom it really went with when locked
       const f = raw.lockedFollow !== undefined ? raw.lockedFollow : CHOSEN.includes(pred.kind) ? pred.follow : null;
@@ -115,12 +146,27 @@
     return { rows, S, size: n };
   }
 
-  function predictWith(R, raw) { const m = fit(raw, R.size); return decide(R.S, m.preds); }
+  function predictWith(R, raw) {
+    const m = fit(raw, R.size), pred = decide(R.S, m.preds);
+    if (pred.kind === 'solo') pred.insight = paidInsight(R.S, m.preds);
+    return pred;
+  }
 
   function evaluate(rows) {
-    const ev = { n: 0, sys: 0, skipped: 0, settled: 0, byKind: {}, series: [] };
+    const ev = { n: 0, sys: 0, skipped: 0, settled: 0, byKind: {}, series: [],
+      // andaza check on settled one-paid matches: did its team win? did it guess the paid team right?
+      andaza: { n: 0, c: 0, open: 0, guessN: 0, guessC: 0 } };
     KINDS.forEach(k => { ev.byKind[k] = { c: 0, n: 0 }; });
     rows.forEach(({ m, pred }) => {
+      const ins = pred.insight;
+      if (ins && pred.kind === 'solo') {
+        const rv = m.revealed && m.revealed[ins.paid];
+        if (isOpen(rv)) { ev.andaza.guessN++; if ((ins.qSame >= 0.5) === (rv === ins.team)) ev.andaza.guessC++; }
+        if (isDone(m)) {
+          const team = ins.pTeamJ >= 0.5 ? ins.team : 1 - ins.team;
+          ev.andaza.n++; if (team === m.result) ev.andaza.c++; if (ins.team === m.result) ev.andaza.open++;
+        }
+      }
       if (!isDone(m)) return;
       ev.settled++;
       const b = ev.byKind[pred.kind] || (ev.byKind[pred.kind] = { c: 0, n: 0 });
@@ -133,7 +179,7 @@
     return ev;
   }
 
-  const api = { KINDS, CHOSEN, run, decide, predictWith, evaluate, fit, splitOf, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, cmpAcc };
+  const api = { KINDS, CHOSEN, run, decide, paidInsight, predictWith, evaluate, fit, splitOf, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, cmpAcc };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);
