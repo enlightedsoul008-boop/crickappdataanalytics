@@ -1,5 +1,7 @@
 // Prediction engine: "follow the more accurate expert".
 // Rules for one match, using only results of matches before it:
+//   0. only one expert is open (the other is paid)      → his team             (kind 'solo')
+//      (a forced choice: it does not count as "whom the system went with last time")
 //   1. every open expert says the same team            → that team            (kind 'agree')
 //   2. they differ, one expert has the best accuracy   → that expert's team   (kind 'leader')
 //      accuracy = right / counted, from the very first match; an expert with no record yet ranks lowest
@@ -12,7 +14,8 @@
 (function (root) {
   'use strict';
 
-  const KINDS = ['agree', 'leader', 'stay', 'tie', 'noopen'];
+  const KINDS = ['agree', 'solo', 'leader', 'stay', 'tie', 'noopen'];
+  const CHOSEN = ['leader', 'stay']; // decisions that set "whom the system went with last time"
   const isDone = m => m.result === 0 || m.result === 1;
   const isOpen = p => p === 0 || p === 1;
   const isPaid = p => p === null;
@@ -66,6 +69,7 @@
     const recs = open.map(i => ({ i, team: P[i], c: S.ex[i].c, n: S.ex[i].n }));
     const base = { recs, leaderBefore: S.leader, n: S.n };
     if (!open.length) return { ...base, pick: null, kind: 'noopen', follow: null };
+    if (open.length === 1) return { ...base, pick: P[open[0]], kind: 'solo', follow: open[0] };
     if (open.every(i => P[i] === P[open[0]])) return { ...base, pick: P[open[0]], kind: 'agree', follow: null };
     let best = [open[0]];
     for (const i of open.slice(1)) {
@@ -104,7 +108,7 @@
       const pred = decide(S, m.preds);
       rows.push({ m, pred });
       // "who the system went with last time": for a locked match, whom it really went with when locked
-      const f = raw.lockedFollow !== undefined ? raw.lockedFollow : pred.follow;
+      const f = raw.lockedFollow !== undefined ? raw.lockedFollow : CHOSEN.includes(pred.kind) ? pred.follow : null;
       if (f !== null && f >= 0 && f < n) S.leader = f;
       if (isDone(m)) update(S, m);
     }
@@ -129,7 +133,7 @@
     return ev;
   }
 
-  const api = { KINDS, run, decide, predictWith, evaluate, fit, splitOf, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, cmpAcc };
+  const api = { KINDS, CHOSEN, run, decide, predictWith, evaluate, fit, splitOf, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, cmpAcc };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);

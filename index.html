@@ -277,7 +277,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v30 · 2 Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v31 · 2 Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -324,7 +324,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v30 · 2 Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v31 · 2 Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -377,8 +377,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=30"></script>
-<script src="firebase-config.js?v=30"></script>
+<script src="engine.js?v=31"></script>
+<script src="firebase-config.js?v=31"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -482,7 +482,7 @@ function toRow(d, order) {
   const sys = readSys(d.sys), f = sys && sys.followId ? order.indexOf(sys.followId) : -1;
   return { ...baseFields(d), sys,
     // a locked match tells the engine whom the system really went with ("last time" for a later tie)
-    lockedFollow: sys ? (f >= 0 ? f : null) : undefined,
+    lockedFollow: sys ? (f >= 0 && E.CHOSEN.includes(sys.kind) ? f : null) : undefined,
     preds: order.map(id => (id in picks ? picks[id] : -1)), revealed: order.map(id => (id in rev ? rev[id] : null)) };
 }
 // positional row → stored match (only for experts that exist now)
@@ -846,7 +846,7 @@ function renderPickers() {
       <div class="seg">
         <button data-i="${id}" data-v="0" class="${form.preds[i] === 0 ? 'on' : ''}" title="${esc(a)}">${esc(a)}</button>
         <button data-i="${id}" data-v="1" class="${form.preds[i] === 1 ? 'on' : ''}" title="${esc(b)}">${esc(b)}</button>
-        ${form.preds[i] === 'P' ? `<button data-i="${id}" data-v="P" class="paidbtn on">💰 Paid</button>` : ''}
+        <button data-i="${id}" data-v="P" class="paidbtn ${form.preds[i] === 'P' ? 'on' : ''}">💰 Paid</button>
       </div>
       ${form.editId && form.preds[i] === 'P' ? `
       <div class="rev">
@@ -953,11 +953,16 @@ function freezeContext(m) {
   return E.run(state.matches.filter(before), names());
 }
 
+// Paid experts of a match whose team is not filled in yet ("match ke baad pata chala"). A winner cannot be
+// saved while this list is not empty, so every paid pick ends up counted in that expert's accuracy.
+const missingReveals = m => m.preds.map((p, i) => i).filter(i => E.isPaid(m.preds[i]) && !(m.revealed && E.isOpen(m.revealed[i])));
+const revealMsg = (m, miss) => `Final winner se pehle ${miss.map(i => names()[i]).join(', ')} ki team daalo (match ke baad pata chali).\n\nEdit form khul raha hai: "Match ke baad pata chala?" me team chuno, Save karo, fir winner select karo.`;
+
 async function submitForm() {
   const t1 = $('#t1').value.trim(), t2 = $('#t2').value.trim();
   if (!t1 || !t2) return alert('Dono team ka naam daalo.');
   if (E.norm(t1) === E.norm(t2)) return alert('Dono team same nahi ho sakti.');
-  if (!formReady()) return alert('Sabhi experts ke liye team select karo.');
+  if (!formReady()) return alert('Sabhi experts ke liye team ya 💰 Paid select karo.');
   const preds = formPredsForSave();
   if (!preds.some(E.isOpen)) return alert('Kam se kam 1 expert ki prediction open honi chahiye.');
   const data = { t1, t2, date: $('#date').value || today(), note: $('#note').value.trim(),
@@ -971,6 +976,8 @@ async function submitForm() {
     const cur = state.matches.find(x => x.id === old.id); // re-read: data can change while the password box is open
     if (!cur) { alert('Ye match server se delete ho chuka hai, edit save nahi hua.'); return resetForm(); }
     m = E.mergeEdit(cur, data);
+    if (E.isDone(m) && missingReveals(m).length)
+      return alert(`Ye match settled hai: ${missingReveals(m).map(i => names()[i]).join(', ')} ki team ("Match ke baad pata chala?") daalna zaroori hai.`);
     const swapped = E.norm(t1) === E.norm(cur.t2) && E.norm(t2) === E.norm(cur.t1);
     const flip = p => (E.isOpen(p) ? 1 - p : p);
     const sameCall = JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) === JSON.stringify(data.preds);
@@ -1027,6 +1034,7 @@ function renderAll(keepPickers) {
 // how each decision is shown
 const KIND = {
   agree: { ic: '🤝', t: 'Dono same' },
+  solo: { ic: '👤', t: 'Sirf ek open (dusra paid)' },
   leader: { ic: '🏅', t: 'Zyada accurate ke saath' },
   stay: { ic: '🔁', t: 'Barabar → pichhle wale ke saath' },
   tie: { ic: '⏭️', t: 'Skip · accuracy barabar' },
@@ -1150,7 +1158,7 @@ function decisionHtml(pred, m, S) {
     const rv = m.revealed && m.revealed[i];
     return `<span class="wy-chip">💰 ${miniAv(i, N)}${esc(N[i])}${rv === 0 || rv === 1 ? ` <i class="wy-dot" style="background:${TC[rv]}"></i>` : ''}</span>`;
   }).join('')}</div>` : '';
-  const last = pred.kind !== 'agree' ? `<div class="wy-leg"><span>🔁 ${validIdx(S.leader, N) ? `${miniAv(S.leader, N)}<b>${esc(N[S.leader])}</b>` : '<span class="mut">—</span>'}</span></div>` : '';
+  const last = ['leader', 'stay', 'tie'].includes(pred.kind) ? `<div class="wy-leg"><span>🔁 ${validIdx(S.leader, N) ? `${miniAv(S.leader, N)}<b>${esc(N[S.leader])}</b>` : '<span class="mut">—</span>'}</span></div>` : '';
   return `${head}<div class="wy-mid wy-badges">${badges}</div>${rows}${paidHtml}${last}`;
 }
 
@@ -1208,7 +1216,7 @@ function renderKinds() {
   }).join('');
   const fol = N.map(() => ({ c: 0, n: 0 }));
   R.rows.forEach(({ m, pred }) => {
-    if (!E.isDone(m) || pred.pick === null || pred.kind === 'agree' || !validIdx(pred.follow, N)) return;
+    if (!E.isDone(m) || pred.pick === null || !E.CHOSEN.includes(pred.kind) || !validIdx(pred.follow, N)) return;
     fol[pred.follow].n++; if (pred.pick === m.result) fol[pred.follow].c++;
   });
   const frows = allIdx().filter(i => fol[i].n).map(i => `<tr><td style="${ec(i)}"><span class="dot"></span>👉 <b>${esc(N[i])}</b></td><td>${fol[i].n}</td><td>${frac(fol[i].c, fol[i].n)}</td></tr>`).join('');
@@ -1444,6 +1452,14 @@ $('#tbl').addEventListener('change', async e => {
   // a settled match whose unlock window ran out while its dropdown was still on screen
   if (m.result !== null && Date.now() >= unlockedUntil && !(await requirePassword('Final winner badalne ke liye'))) {
     sel.value = String(m.result);
+    return;
+  }
+  // a winner needs every paid expert's team first (an abandoned match does not)
+  const miss = E.isOpen(result) ? missingReveals(m) : [];
+  if (miss.length) {
+    alert(revealMsg(m, miss));
+    sel.value = m.result === null ? '' : String(m.result);
+    editMatch(id);
     return;
   }
   const label = result === null ? 'Pending (result hatao)' : result === 'NR' ? 'ABANDONED' : [m.t1, m.t2][result];
