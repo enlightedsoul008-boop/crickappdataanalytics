@@ -137,6 +137,10 @@
   .av { width: 22px; height: 22px; flex: none; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; background: var(--ec); margin-right: 2px; }
   .wy-row { display: grid; grid-template-columns: 18px minmax(0, 150px) minmax(60px, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; font-size: 13px; }
   .wy-row.cut { border-top: 1px dashed var(--line); margin-top: 4px; padding-top: 8px; }
+  .wy-row.on { background: var(--panel3); border-radius: 8px; padding-left: 4px; padding-right: 4px; }
+  .wy-badges { justify-content: flex-start; margin: 4px 0 10px; }
+  .wy .big { font-size: 22px; font-weight: 800; }
+  .reco .wy-row { font-size: 14px; }
   .wy-nm { display: flex; align-items: center; gap: 6px; min-width: 0; } .wy-nm b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wy-st { font-size: 11px; font-weight: 800; white-space: nowrap; }
   .wy-num { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
@@ -273,7 +277,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20.4</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v30 · 2 Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -320,7 +324,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v20.4</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v30 · 2 Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -368,16 +372,13 @@
   <section class="grid2">
     <div class="card"><h2><span class="ic">👤</span>Expert Report</h2><div class="tw" id="expertTbl"></div></div>
     <div class="card"><h2><span class="ic">📈</span>Accuracy Over Time</h2><div id="chart"></div></div>
-    <div class="card"><h2><span class="ic">⚖️</span>Majority vs Minority</h2><div class="tw" id="splitTbl"></div></div>
-    <div class="card"><h2><span class="ic">🧩</span>Group Memory</h2><div class="tw" id="patTbl"></div></div>
-    <div class="card"><h2><span class="ic">🎯</span>Confidence vs Actual Accuracy</h2><div class="tw" id="bucketTbl"></div></div>
-    <div class="card"><h2><span class="ic">🧠</span>Internal Models</h2><div class="tw" id="modelTbl"></div></div>
+    <div class="card"><h2><span class="ic">🧭</span>System ke Faisle</h2><div class="tw" id="kindTbl"></div></div>
   </section>
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=20.4"></script>
-<script src="firebase-config.js?v=20.4"></script>
+<script src="engine.js?v=30"></script>
+<script src="firebase-config.js?v=30"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -399,7 +400,7 @@ import { getFirestore, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc
 
 window.__appStarted = true;
 const E = window.Engine;
-if (!E || typeof E.fit !== 'function' || typeof E.splitSort !== 'function') {
+if (!E || typeof E.fit !== 'function' || typeof E.decide !== 'function') {
   document.getElementById('lockSub').textContent = 'engine.js purani version hai';
   const n = document.getElementById('notice');
   n.hidden = false;
@@ -411,7 +412,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const pct = x => (isFinite(x) ? (x * 100).toFixed(1) + '%' : '—');
 const frac = (c, n) => (n ? `${pct(c / n)} <span class="mut small">(${+c.toFixed(1)}/${n})</span>` : '<span class="mut">—</span>');
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const MAX_EXP = 30, DEFAULT_COUNT = 6;
+const MAX_EXP = 30, DEFAULT_COUNT = 2;
 const defaultName = i => (i < 26 ? String.fromCharCode(65 + i) : 'Expert ' + (i + 1));
 const OLD_LOCAL_KEY = 'cricExpertPredictor.v1';
 const ec = i => `--ec:var(--e${i % 10})`;
@@ -460,28 +461,28 @@ const baseFields = d => ({
 });
 /* Locked prediction ("sys"): the pick the system showed when the match was entered. Results of other
    matches that arrive later would otherwise change a still-open match's pick, and then accuracy would
-   be counted against a pick the user never saw. So WIN/LOSS, accuracy and confidence stats use this. */
-const MODEL_IDS = E.MODELS.map(x => x.id);
+   be counted against a pick the user never saw. So WIN/LOSS and accuracy use this.
+   { kind, pick: 0 | 1 | null (no prediction), followId: the expert the system went with, at }.
+   Locks of the older multi-model system have no `kind`: they are ignored, and such matches are decided
+   again by the current rule, from the matches before them only. */
+const NO_PICK = ['tie', 'noopen'];
 function readSys(s) {
-  if (!s || typeof s !== 'object' || !E.isOpen(s.pick) || !(s.conf >= 0.5 && s.conf <= 1) || !E.BUCKETS.some(b => b.lab === s.verdict)) return null;
-  const nums = o => !!o && typeof o === 'object' && MODEL_IDS.every(k => typeof o[k] === 'number' && isFinite(o[k]));
-  return {
-    pick: s.pick, p: typeof s.p === 'number' && isFinite(s.p) ? s.p : (s.pick === 0 ? s.conf : 1 - s.conf),
-    conf: s.conf, verdict: s.verdict, probs: nums(s.probs) ? { ...s.probs } : null, w: nums(s.w) ? { ...s.w } : null,
-    insights: Array.isArray(s.insights) ? s.insights.filter(x => typeof x === 'string').slice(0, 20) : [],
-    at: typeof s.at === 'number' ? s.at : 0,
-  };
+  if (!s || typeof s !== 'object' || !E.KINDS.includes(s.kind)) return null;
+  const pick = E.isOpen(s.pick) ? s.pick : null;
+  if ((pick === null) !== NO_PICK.includes(s.kind)) return null;
+  return { kind: s.kind, pick, followId: typeof s.followId === 'string' && s.followId ? s.followId : null, at: typeof s.at === 'number' ? s.at : 0 };
 }
-const makeSys = pr => ({ pick: pr.pick, p: pr.p, conf: pr.conf, verdict: pr.verdict, probs: { ...pr.probs }, w: { ...pr.w },
-  insights: pr.insights.slice(0, 20), at: Date.now() });
+const makeSys = (pr, order) => ({ kind: pr.kind, pick: pr.pick, followId: pr.follow !== null ? order[pr.follow] : null, at: Date.now() });
 // team 1 / team 2 swapped in an edit → the locked pick follows its team
-const flipSys = s => ({ ...s, pick: 1 - s.pick, p: 1 - s.p,
-  probs: s.probs && Object.fromEntries(Object.entries(s.probs).map(([k, v]) => [k, 1 - v])) });
+const flipSys = s => ({ ...s, pick: s.pick === null ? null : 1 - s.pick });
 
 // stored match → the positional row the engine and UI work with, in the current expert order
 function toRow(d, order) {
   const { picks, rev } = docPicks(d);
-  return { ...baseFields(d), sys: readSys(d.sys),
+  const sys = readSys(d.sys), f = sys && sys.followId ? order.indexOf(sys.followId) : -1;
+  return { ...baseFields(d), sys,
+    // a locked match tells the engine whom the system really went with ("last time" for a later tie)
+    lockedFollow: sys ? (f >= 0 ? f : null) : undefined,
     preds: order.map(id => (id in picks ? picks[id] : -1)), revealed: order.map(id => (id in rev ? rev[id] : null)) };
 }
 // positional row → stored match (only for experts that exist now)
@@ -680,7 +681,7 @@ function lockOpenMatches() {
   // One write per match, so a match deleted meanwhile fails alone and never blocks the others.
   todo.forEach(m => {
     lockTried.add(m.id);
-    const sys = readSys(makeSys(E.predictWith(freezeContext(m), m, names())));
+    const sys = readSys(makeSys(E.predictWith(freezeContext(m), m), ids()));
     if (sys) updateDoc(matchDoc(m.id), { sys }).catch(e => console.error(e));
   });
 }
@@ -700,12 +701,12 @@ async function purgeGone() {
     const id = String(d.id);
     if (!Object.keys(picks2).some(k => keepIds.has(k) && E.isOpen(picks2[k]))) ops.push(b => b.delete(matchDoc(id)));
     else {
-      // keep the locked pick (it is history), but drop its reason texts: they can carry the deleted name.
       // Only these fields are written, so a winner entered meanwhile on another device stays.
       const sys = readSys(d.sys);
       // old positional fields (preds / revealed) still hold the deleted expert's picks: remove them too
       const legacy = 'preds' in d || 'revealed' in d ? { preds: deleteField(), revealed: deleteField() } : {};
-      const sysField = sys ? { sys: { ...sys, insights: [] } } : 'sys' in d ? { sys: deleteField() } : {};
+      // keep the lock (it is history); if it names a deleted expert, keep only the pick
+      const sysField = sys ? { sys: { ...sys, followId: sys.followId && g.has(sys.followId) ? null : sys.followId } } : 'sys' in d ? { sys: deleteField() } : {};
       ops.push(b => b.update(matchDoc(id), { picks: picks2, rev: rev2, ...legacy, ...sysField }));
     }
   });
@@ -845,7 +846,7 @@ function renderPickers() {
       <div class="seg">
         <button data-i="${id}" data-v="0" class="${form.preds[i] === 0 ? 'on' : ''}" title="${esc(a)}">${esc(a)}</button>
         <button data-i="${id}" data-v="1" class="${form.preds[i] === 1 ? 'on' : ''}" title="${esc(b)}">${esc(b)}</button>
-        <button data-i="${id}" data-v="P" class="paidbtn ${form.preds[i] === 'P' ? 'on' : ''}">💰 Paid</button>
+        ${form.preds[i] === 'P' ? `<button data-i="${id}" data-v="P" class="paidbtn on">💰 Paid</button>` : ''}
       </div>
       ${form.editId && form.preds[i] === 'P' ? `
       <div class="rev">
@@ -895,32 +896,23 @@ function renderPreview() {
     return;
   }
   const m = { t1, t2, preds: formPredsForSave() };
-  const kept = keptPrediction();
-  const pr = kept || E.predictWith(previewContext(), m, names());
-  const tn = [t1, t2];
+  const ctx = previewContext(), live = E.predictWith(ctx, m), kept = keptPrediction();
+  // records always from the matches before this one; a kept lock only fixes the pick / whom it followed
+  const pr = kept ? { ...live, pick: kept.pick, kind: kept.kind, follow: kept.followId ? ids().indexOf(kept.followId) : null, locked: true } : live;
   box.className = 'reco live';
-  box.innerHTML = `
-    <div class="lbl">System Recommendation</div>
-    <div class="big">👉 ${esc(tn[pr.pick])} <span class="pill ${pr.verdict}">${pr.verdict}</span>${kept ? ' <span title="locked">🔒</span>' : ''}</div>
-    <div class="meter"><i style="width:${(pr.conf * 100).toFixed(1)}%"></i></div>
-    <div class="small"><b>${pct(pr.conf)}</b> confidence ${verdictNote(pr.verdict)}</div>
-    <ul class="ins">${(pr.insights || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  box.innerHTML = `<div class="lbl">System Recommendation</div>${decisionHtml(pr, m, ctx.S)}`;
 }
 
-// While editing with the expert calls unchanged, saving keeps the pick the match already has (see submitForm),
-// so the preview shows exactly that pick instead of a fresh one.
+// While editing with the expert calls unchanged, saving keeps the lock the match already has (see submitForm),
+// so the preview shows exactly that instead of a fresh decision.
 function keptPrediction() {
   if (!form.editId) return null;
   const cur = state.matches.find(x => x.id === form.editId);
-  if (!cur) return null;
+  if (!cur || !cur.sys) return null;
   const swapped = E.norm($('#t1').value) === E.norm(cur.t2) && E.norm($('#t2').value) === E.norm(cur.t1);
   const flip = p => (E.isOpen(p) ? 1 - p : p);
   if (JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) !== JSON.stringify(formPredsForSave())) return null;
-  if (cur.sys) return swapped ? flipSys(cur.sys) : cur.sys;
-  if (cur.result === null) return null; // a pending match without a lock gets one on save
-  // a settled match from before pick-locking: scored fairly from the days before its (edited) date
-  const date = $('#date').value || today(), N = names(), m = { ...cur, t1: $('#t1').value.trim(), t2: $('#t2').value.trim(), preds: formPredsForSave() };
-  return E.predictWith(E.run(state.matches.filter(x => x.date < date), N), m, N);
+  return swapped ? flipSys(cur.sys) : cur.sys;
 }
 
 // The preview while editing uses exactly the knowledge the saved pick will be locked with
@@ -939,11 +931,6 @@ function previewContext() {
   return previewCache.ctx;
 }
 
-function verdictNote(v) {
-  const b = EV.buckets.find(x => x.lab === v);
-  return b && b.n ? `<span class="mut">· past me "${v}" picks ${b.c}/${b.n} sahi rahe (${pct(b.c / b.n)})</span>` : '';
-}
-
 function resetForm() {
   form = emptyForm();
   $('#t1').value = ''; $('#t2').value = ''; $('#note').value = ''; $('#date').value = today();
@@ -960,7 +947,9 @@ function resetForm() {
 const learnOrder = (a, b) => String(a.date).localeCompare(String(b.date)) || (a.seq - b.seq) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 function freezeContext(m) {
   const before = x => x.id !== m.id && learnOrder(x, m) < 0;
-  if (state.matches.every(x => x.id === m.id || !E.isDone(x) || before(x))) return R; // same knowledge as R
+  // R already holds exactly this knowledge (records AND "whom the system went with last time") only when
+  // m is a new match that comes after every stored one
+  if (state.matches.every(before)) return R;
   return E.run(state.matches.filter(before), names());
 }
 
@@ -968,7 +957,7 @@ async function submitForm() {
   const t1 = $('#t1').value.trim(), t2 = $('#t2').value.trim();
   if (!t1 || !t2) return alert('Dono team ka naam daalo.');
   if (E.norm(t1) === E.norm(t2)) return alert('Dono team same nahi ho sakti.');
-  if (!formReady()) return alert('Sabhi experts ke liye team ya 💰 Paid select karo.');
+  if (!formReady()) return alert('Sabhi experts ke liye team select karo.');
   const preds = formPredsForSave();
   if (!preds.some(E.isOpen)) return alert('Kam se kam 1 expert ki prediction open honi chahiye.');
   const data = { t1, t2, date: $('#date').value || today(), note: $('#note').value.trim(),
@@ -985,15 +974,17 @@ async function submitForm() {
     const swapped = E.norm(t1) === E.norm(cur.t2) && E.norm(t2) === E.norm(cur.t1);
     const flip = p => (E.isOpen(p) ? 1 - p : p);
     const sameCall = JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) === JSON.stringify(data.preds);
-    // same expert calls (only names / date / note / revealed changed) → keep the pick that was shown;
-    // a settled match from before pick-locking keeps being scored the fair way (no new lock);
+    // same expert calls (only names / date / note / revealed changed) → keep the lock that was shown;
+    // a settled match without a lock stays decided by the rule from the matches before it (no new lock);
     // corrected calls → lock again, from what was known before this match only
     if (sameCall && cur.sys) m.sys = swapped ? flipSys(cur.sys) : cur.sys;
     else if (sameCall && cur.result !== null) m.sys = null;
-    else m.sys = makeSys(E.predictWith(freezeContext(m), m, names()));
+    else m.sys = makeSys(E.predictWith(freezeContext(m), m), ids());
   } else {
-    m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), seq: Date.now(), result: null, ...data };
-    m.sys = makeSys(E.predictWith(freezeContext({ ...m, id: '￿', seq: NEW_SEQ }), m, names())); // exactly what the preview box showed
+    // entry order: always after every stored match, even if this device's clock is behind another device's
+    const seq = Math.max(Date.now(), ...state.matches.map(x => (typeof x.seq === 'number' ? x.seq + 1 : 0)));
+    m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), seq, result: null, ...data };
+    m.sys = makeSys(E.predictWith(freezeContext({ ...m, id: '￿', seq: NEW_SEQ }), m), ids()); // exactly what the preview box showed
   }
   write(setDoc(matchDoc(m.id), toDoc(m, ids())));
   resetForm();
@@ -1016,64 +1007,48 @@ function editMatch(id) {
 // keepPickers: re-render everything except the expert cards (so typing a name doesn't lose focus)
 function renderAll(keepPickers) {
   R = E.run(state.matches, names());
-  // the engine re-predicts every match from history (that is how it learns); what is shown and scored
-  // is the pick that was locked when the match was entered
-  const fair = fairHistory();
+  // the engine decides every match again from the matches before it (that is how records build up);
+  // what is shown and scored is the lock made when the match was entered
+  const order = ids();
   R.rows = R.rows.map(r => {
     const s = r.m.sys;
-    if (!s) return fair.has(r.m.id) ? { m: r.m, pred: fair.get(r.m.id) } : r;
-    return { m: r.m, pred: { ...r.pred, pick: s.pick, p: s.p, conf: s.conf, verdict: s.verdict,
-      probs: s.probs || r.pred.probs, w: s.w || r.pred.w, insights: s.insights.length ? s.insights : r.pred.insights, locked: s.at || true } };
+    if (!s) return r;
+    const f = s.followId ? order.indexOf(s.followId) : -1;
+    return { m: r.m, pred: { ...r.pred, pick: s.pick, kind: s.kind, follow: f >= 0 ? f : null, locked: s.at || true } };
   });
   EV = E.evaluate(R.rows);
   renderKpis(); renderTable();
   if (keepPickers) renderPreview(); else renderPickers();
-  renderExperts(); renderSplit(); renderPatterns(); renderBuckets(); renderModels(); renderChart();
+  renderExperts(); renderKinds(); renderChart();
   const teams = [...new Set(state.matches.flatMap(m => [m.t1, m.t2]))].sort();
   $('#teamList').innerHTML = teams.map(t => `<option value="${esc(t)}">`).join('');
 }
 
-// Settled matches from before picks were locked: we cannot know which same-day results were already in
-// when the user decided, so score them the safe way, using only matches of EARLIER days.
-let fairCache = { src: null, key: '', map: new Map() };
-function fairHistory() {
-  const key = names().join('|');
-  if (fairCache.src === state.matches && fairCache.key === key) return fairCache.map;
-  const map = new Map(), N = names(), byDate = new Map();
-  state.matches.forEach(m => {
-    if (m.sys || m.result === null || !m.preds.some(E.isOpen)) return;
-    if (!byDate.has(m.date)) byDate.set(m.date, []);
-    byDate.get(m.date).push(m);
-  });
-  byDate.forEach((list, d) => {
-    const ctx = E.run(state.matches.filter(x => x.date < d), N);
-    list.forEach(m => map.set(m.id, { ...E.predictWith(ctx, m, N), fair: true }));
-  });
-  fairCache = { src: state.matches, key, map };
-  return map;
-}
+// how each decision is shown
+const KIND = {
+  agree: { ic: '🤝', t: 'Dono same' },
+  leader: { ic: '🏅', t: 'Zyada accurate ke saath' },
+  stay: { ic: '🔁', t: 'Barabar → pichhle wale ke saath' },
+  tie: { ic: '⏭️', t: 'Skip · accuracy barabar' },
+  noopen: { ic: '⏭️', t: 'Skip · koi open nahi' },
+};
+// ranking used by the rule itself: right / counted, no record ranks last; equal → more matches first
+const byRecord = S => (a, b) => E.cmpAcc(S.ex[b], S.ex[a]) || S.ex[b].n - S.ex[a].n;
 
 function renderKpis() {
   const S = R.S, N = names(), pendingN = state.matches.filter(m => m.result === null).length;
   const abdN = state.matches.filter(m => m.result === 'NR').length;
-  // smoothed rate so a new expert at 1/1 does not outrank 30/45; ties → more matches
-  const sc = e => (e.c + 1) / (e.n + 2);
-  let best = -1;
-  S.ex.forEach((e, i) => {
-    if (!e.n) return;
-    const b = S.ex[best];
-    if (best < 0 || sc(e) > sc(b) || (sc(e) === sc(b) && e.n > b.n)) best = i;
-  });
-  const hi = EV.buckets.filter(b => b.lab === 'STRONG' || b.lab === 'GOOD');
-  const hiC = hi.reduce((a, b) => a + b.c, 0), hiN = hi.reduce((a, b) => a + b.n, 0);
-  const gain = EV.decisive ? (EV.sysOnDecisive - EV.majC) / EV.decisive : NaN;
+  const ranked = allIdx().filter(i => S.ex[i].n).sort(byRecord(S)), best = ranked.length ? ranked[0] : -1;
+  const ag = EV.byKind.agree, dif = ['leader', 'stay'].reduce((a, k) => ({ c: a.c + EV.byKind[k].c, n: a.n + EV.byKind[k].n }), { c: 0, n: 0 });
+  const now = S.leader !== null ? S.leader : -1;
   const k = (c, ic, l, v, s) => `<div class="kpi" style="--c:${c}"><div class="l">${ic} ${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
   $('#kpis').innerHTML =
-    k('var(--mut)', '🗂️', 'Completed Matches', EV.n, `${pendingN} pending${abdN ? ` · ${abdN} abandoned` : ''}`) +
-    k('var(--acc)', '🤖', 'System Accuracy', pct(EV.sys / EV.n), EV.n ? `${EV.sys}/${EV.n} sahi` : '—') +
-    k('var(--warn)', '👥', 'Majority Accuracy', pct(EV.majC / EV.decisive), EV.decisive ? `System same matches pe ${pct(EV.sysOnDecisive / EV.decisive)} <b class="${gain >= 0 ? 'ok' : 'no'}">(${gain >= 0 ? '+' : ''}${(gain * 100).toFixed(1)})</b>` : '—') +
+    k('var(--mut)', '🗂️', 'Completed Matches', EV.settled, `${pendingN} pending${abdN ? ` · ${abdN} abandoned` : ''}`) +
+    k('var(--acc)', '🤖', 'System Accuracy', pct(EV.sys / EV.n), `${EV.n ? `${EV.sys}/${EV.n} sahi` : '—'} · ⏭️ ${EV.skipped} skip`) +
+    k('var(--good)', '🤝', 'Dono Same', pct(ag.c / ag.n), ag.n ? `${ag.c}/${ag.n} sahi` : '—') +
+    k('var(--warn)', '🏅', 'Alag Hone Pe', pct(dif.c / dif.n), dif.n ? `${dif.c}/${dif.n} sahi` : '—') +
     k(best >= 0 ? `var(--e${best % 10})` : 'var(--mut)', '🏆', 'Best Expert', best >= 0 ? esc(N[best]) : '—', best >= 0 ? `${pct(S.ex[best].c / S.ex[best].n)} (${S.ex[best].c}/${S.ex[best].n})` : '—') +
-    k('var(--good)', '🎯', 'High-Confidence Accuracy', pct(hiC / hiN), `STRONG + GOOD picks: ${hiC}/${hiN}`);
+    k(now >= 0 ? `var(--e${now % 10})` : 'var(--mut)', '🧭', 'Abhi System Kiske Saath', now >= 0 ? esc(N[now]) : '—', now >= 0 ? 'barabar hone pe isi ke saath' : 'abhi koi nahi');
 }
 
 function renderTable() {
@@ -1095,7 +1070,7 @@ function renderTable() {
   for (let idx = R.rows.length - 1; idx >= 0; idx--) {
     const { m, pred } = R.rows[idx], done = E.isDone(m), tn = [m.t1, m.t2];
     const sp = E.splitOf(m.preds);
-    const mark = done ? (pred.pick === m.result ? '<span class="status ok">✔ WIN</span>' : '<span class="status no">✘ LOSS</span>')
+    const mark = done ? (pred.pick === null ? '<span class="status mut">⏭️ Skip</span>' : pred.pick === m.result ? '<span class="status ok">✔ WIN</span>' : '<span class="status no">✘ LOSS</span>')
       : m.result === 'NR' ? '<span class="status mut">🚫 Abandoned</span>' : '<span class="status mut">⏳ Pending</span>';
     h += `<tr class="mrow ${m.result === 'NR' ? 'abd' : ''}">
       <td class="mut idx">${idx + 1}</td>
@@ -1110,7 +1085,7 @@ function renderTable() {
         return `<td data-label="${esc(N[i])}"><span>${cell}</span></td>`;
       }).join('')}
       <td data-label="Split"><span><b>${sp.key}</b>${sp.majTeam !== null ? ` <span class="mut small">→ ${esc(tn[sp.majTeam])}</span>` : ''}${sp.paid ? ` <span class="small" style="color:var(--warn)">· ${sp.paid} paid</span>` : ''}</span></td>
-      <td data-label="System Pick" class="wide"><span><b>${esc(tn[pred.pick])}</b> <span class="mut small">${pct(pred.conf)}</span> <span class="pill ${pred.verdict}">${pred.verdict}</span></span></td>
+      <td data-label="System Pick" class="wide"><span>${pickCell(pred, m, N)}</span></td>
       <td data-label="Final Winner">${m.result !== null && !unlockedRows.has(m.id)
         ? `<span><span class="locked ${m.result === 'NR' ? 'nr' : ''}">🔒 ${m.result === 'NR' ? '🚫 Abandoned' : esc(tn[m.result])}</span>
            <button class="link" data-act="unlock" data-id="${esc(m.id)}">Change</button></span>`
@@ -1123,23 +1098,20 @@ function renderTable() {
       <td data-label="Status">${mark}</td>
       <td class="acts wide nolabel">${m.result === null ? `<button class="link abdbtn" data-act="abd" data-id="${esc(m.id)}">🚫 Abandoned</button>` : ''}<button class="link" data-act="det" data-id="${esc(m.id)}">Why?</button><button class="link" data-act="edit" data-id="${esc(m.id)}">Edit</button><button class="link" data-act="del" data-id="${esc(m.id)}">🗑</button></td>
     </tr>
-    <tr class="det" data-det="${esc(m.id)}" ${openDetails.has(m.id) ? '' : 'hidden'}><td colspan="${9 + vis.length}">${detailsHtml(pred, m, openDetails.has(m.id))}</td></tr>`;
+    <tr class="det" data-det="${esc(m.id)}" ${openDetails.has(m.id) ? '' : 'hidden'}><td colspan="${8 + vis.length}">${detailsHtml(pred, m, openDetails.has(m.id))}</td></tr>`;
   }
   $('#tbl').innerHTML = h + '</tbody>';
 }
 
-// Expert records from the same knowledge the pick was locked with (freezeContext): only the matches before
-// this one. A settled match from before pick-locking was scored from EARLIER days only (fairHistory).
+// Expert records from the same knowledge the decision was made with (freezeContext): only the matches before
+// this one, including "whom the system went with last time".
 let beforeCache = { src: null, R: null, map: new Map() };
 function statsAt(m) {
   if (beforeCache.src !== state.matches || beforeCache.R !== R) beforeCache = { src: state.matches, R, map: new Map() };
-  if (!beforeCache.map.has(m.id)) {
-    const fair = !m.sys && m.result !== null;
-    beforeCache.map.set(m.id, fair ? E.run(state.matches.filter(x => x.date < m.date), names()).S : freezeContext(m).S);
-  }
+  if (!beforeCache.map.has(m.id)) beforeCache.map.set(m.id, freezeContext(m).S);
   return beforeCache.map.get(m.id);
 }
-/* ---------- Why? panel: everything as pictures ----------
+/* ---------- pictures ----------
    Team 1 is always blue (--t0), team 2 always orange (--t1): every bar takes the colour of the team it backs. */
 const TC = ['var(--t0)', 'var(--t1)'];
 const pc0 = x => Math.round(x * 100) + '%';
@@ -1147,170 +1119,102 @@ const miniAv = (i, N) => `<span class="av" style="${ec(i)}" title="${esc(N[i])}"
 const recBar = (c, n, color) => `<div class="gbar"><i style="width:${n ? (c / n * 100).toFixed(1) : 0}%;background:${color}"></i></div>`;
 const stack = (a, b, ca, cb) => `<div class="stack">${a + b ? `<i style="flex:${a};background:${ca}"></i><i style="flex:${b};background:${cb}"></i>` : ''}</div>`;
 const tile = (head, body) => `<div class="wy-tile"><div class="wy-th">${head}</div>${body}</div>`;
+const validIdx = (i, N) => typeof i === 'number' && i >= 0 && i < N.length;
 
-function detailsHtml(pred, m, full) {
-  if (!full) return ''; // built only when opened (it may need a history replay)
-  const S = statsAt(m), N = names(), tn = [m.t1, m.t2], done = E.isDone(m), P = m.preds;
+// table cell: the pick, and why in one icon (🤝 both same / 🏅 more accurate / 🔁 tie → last one / ⏭️ skip)
+function pickCell(pred, m, N) {
+  const tn = [m.t1, m.t2];
+  if (pred.pick === null) return `<b class="mut">⏭️ Skip</b> <span class="mut small">${pred.kind === 'noopen' ? 'koi open nahi' : 'barabar'}</span>`;
+  const K = KIND[pred.kind] || KIND.leader, who = pred.kind !== 'agree' && validIdx(pred.follow, N) ? ' ' + esc(N[pred.follow]) : '';
+  return `<b style="color:${TC[pred.pick]}">${esc(tn[pred.pick])}</b> <span class="wy-b">${K.ic}${who}</span>`;
+}
 
-  // 1. decision: team 1 vs team 2 chance
-  const p0 = typeof pred.p === 'number' && isFinite(pred.p) ? pred.p : (pred.pick === 0 ? pred.conf : 1 - pred.conf);
-  let badges = '';
-  if (pred.locked) badges += `<span class="wy-b" title="${typeof pred.locked === 'number' ? esc(new Date(pred.locked).toLocaleString()) : ''}">🔒</span>`;
-  if (pred.fair) badges += '<span class="wy-b">🕘</span>';
-  if (pred.locked && m.result === null) {
-    const now = E.predictWith(R, m, N);
-    if (now.pick !== pred.pick) badges += `<span class="wy-b" style="color:var(--warn)">📈 <b style="color:${TC[now.pick]}">${esc(tn[now.pick])}</b> ${pc0(now.conf)}</span>`;
-  }
-  if (done) badges += pred.pick === m.result ? '<span class="wy-b ok">✔</span>' : '<span class="wy-b no">✘</span>';
-  const dec = `<div class="wy-sec">
-    <div class="wy-teams">${[0, 1].map(k => `<span class="${pred.pick === k ? 'on' : ''}" style="color:${TC[k]}">${pred.pick === k ? '👉 ' : ''}${esc(tn[k])}${done && m.result === k ? ' 🏆' : ''}</span>`).join('')}</div>
-    <div class="wy-split"><i style="width:${(p0 * 100).toFixed(1)}%;background:var(--t0)"></i><i style="width:${((1 - p0) * 100).toFixed(1)}%;background:var(--t1)"></i></div>
-    <div class="wy-teams"><b>${pc0(p0)}</b><span class="wy-mid"><span class="pill ${pred.verdict}">${pred.verdict}</span>${badges}</span><b>${pc0(1 - p0)}</b></div>
-  </div>`;
-
-  // 2. experts ranked by record (smoothed, so 1/1 does not outrank 30/45), bar = accuracy, colour = team backed
-  const sc = e => (e.c + 1) / (e.n + 2);
-  const open = P.map((_, i) => i).filter(i => E.isOpen(P[i])).sort((a, b) => sc(S.ex[b]) - sc(S.ex[a]) || S.ex[b].n - S.ex[a].n);
-  const top = open.slice(0, 6), v = [0, 0];
-  top.forEach(i => { v[P[i]]++; });
-  const row = (i, k) => {
-    const e = S.ex[i], p = P[i];
+// the decision with every open expert's record at that moment (used by the preview box and by Why?)
+function decisionHtml(pred, m, S) {
+  const N = names(), tn = [m.t1, m.t2], P = m.preds, done = E.isDone(m), K = KIND[pred.kind] || KIND.tie;
+  const open = P.map((_, i) => i).filter(i => E.isOpen(P[i])).sort(byRecord(S));
+  const head = pred.pick === null ? '<div class="big">⏭️ Skip</div>'
+    : `<div class="big">👉 <span style="color:${TC[pred.pick]}">${esc(tn[pred.pick])}</span>${done && m.result === pred.pick ? ' 🏆' : ''}</div>`;
+  const badges = `<span class="wy-b">${K.ic} ${K.t}</span>${pred.locked ? '<span class="wy-b" title="locked">🔒</span>' : ''}` +
+    (done && pred.pick !== null ? (pred.pick === m.result ? '<span class="wy-b ok">✔</span>' : '<span class="wy-b no">✘</span>') : '');
+  const rows = open.map(i => {
+    const e = S.ex[i], p = P[i], followed = pred.follow === i && pred.pick !== null;
     const st = e.streak >= 3 ? `<span class="wy-st">🔥${e.streak}</span>` : e.streak <= -3 ? `<span class="wy-st">❄️${-e.streak}</span>` : '';
-    return `<div class="wy-row${k === 6 ? ' cut' : ''}"><span class="mut">${k + 1}</span>
+    return `<div class="wy-row${followed ? ' on' : ''}"><span>${followed ? '👉' : ''}</span>
       <span class="wy-nm">${miniAv(i, N)}<b>${esc(N[i])}</b>${st}</span>
       ${recBar(e.c, e.n, TC[p])}
-      <span class="wy-num">${e.n ? pc0(e.c / e.n) : '—'} <span class="mut">${e.c}/${e.n}</span>${done ? (p === m.result ? ' <span class="ok">✔</span>' : ' <span class="no">✘</span>') : ''}</span></div>`;
-  };
+      <span class="wy-num">${e.n ? pc0(e.c / e.n) : '—'} <span class="mut">${e.c}/${e.n}</span> <b style="color:${TC[p]}">${esc(tn[p])}</b>${done ? (p === m.result ? ' <span class="ok">✔</span>' : ' <span class="no">✘</span>') : ''}</span></div>`;
+  }).join('');
   const paid = P.map((_, i) => i).filter(i => E.isPaid(P[i]));
   const paidHtml = paid.length ? `<div class="wy-paid">${paid.map(i => {
     const rv = m.revealed && m.revealed[i];
     return `<span class="wy-chip">💰 ${miniAv(i, N)}${esc(N[i])}${rv === 0 || rv === 1 ? ` <i class="wy-dot" style="background:${TC[rv]}"></i>` : ''}</span>`;
   }).join('')}</div>` : '';
-  const exp = `<div class="wy-sec">
-    <div class="wy-h"><span>🏅 Experts</span><span class="wy-top">Top ${top.length} <b style="color:var(--t0)">${v[0]}</b>${stack(v[0], v[1], 'var(--t0)', 'var(--t1)')}<b style="color:var(--t1)">${v[1]}</b></span></div>
-    ${open.map(row).join('')}${paidHtml}
-  </div>`;
+  const last = pred.kind !== 'agree' ? `<div class="wy-leg"><span>🔁 ${validIdx(S.leader, N) ? `${miniAv(S.leader, N)}<b>${esc(N[S.leader])}</b>` : '<span class="mut">—</span>'}</span></div>` : '';
+  return `${head}<div class="wy-mid wy-badges">${badges}</div>${rows}${paidHtml}${last}`;
+}
 
-  // 3. split memory: in past matches with this same split, how each expert did on the side they are on now
-  //    (this is the record the "Majority / Minority Role" model uses)
-  const sp = E.splitOf(P), s = S.split[sp.key];
-  const sideIc = { maj: '👥', min: '👤', tie: '⚖️', solo: '1️⃣' };
-  const splitRows = open.map(i => ({ i, ro: E.roleOf(P, i) })).map(x => ({ ...x, r: S.ex[x.i].role[x.ro.key] || { c: 0, n: 0 } }))
-    .sort((a, b) => (b.r.c + 1) / (b.r.n + 2) - (a.r.c + 1) / (a.r.n + 2) || b.r.n - a.r.n);
-  const splitSec = `<div class="wy-sec">
-    <div class="wy-h"><span>⚖️ ${sp.key}${sp.majTeam !== null ? ` <i class="wy-dot" style="background:${TC[sp.majTeam]}"></i>` : ''}</span>
-      ${sp.majTeam !== null && s && s.n ? `<span class="wy-top">👥 <b>${s.c}</b>${stack(s.c, s.n - s.c, 'var(--good)', 'var(--warn)')}<b>${s.n - s.c}</b> 👤</span>` : ''}</div>
-    ${splitRows.map(({ i, ro, r }) => `<div class="wy-row"><span>${sideIc[ro.cat]}</span>
-      <span class="wy-nm">${miniAv(i, N)}<b>${esc(N[i])}</b></span>
-      ${recBar(r.c, r.n, TC[P[i]])}
-      <span class="wy-num">${r.n ? pc0(r.c / r.n) : '—'} <span class="mut">${r.c}/${r.n}</span></span></div>`).join('')}
-  </div>`;
-
-  // 4. history tiles for this exact situation
-  const tiles = [];
-  const pt = S.pattern[E.patternKey(P)];
-  if (open.length > 1 && pt && pt.n) {
-    const f = P.find(E.isOpen), A = open.filter(i => P[i] === f), B = open.filter(i => P[i] !== f);
-    tiles.push(tile(`🧩 ${A.map(i => miniAv(i, N)).join('')}${B.length ? ' <span class="mut">vs</span> ' + B.map(i => miniAv(i, N)).join('') : ''}`,
-      `${stack(pt.c, pt.n - pt.c, TC[f], B.length ? TC[1 - f] : 'var(--panel3)')}<div class="wy-leg"><b style="color:${TC[f]}">${pt.c}</b><b style="color:${B.length ? TC[1 - f] : 'var(--mut)'}">${pt.n - pt.c}</b></div>`));
+function detailsHtml(pred, m, full) {
+  if (!full) return ''; // built only when opened (it may need a history replay)
+  const S = statsAt(m), N = names(), tn = [m.t1, m.t2], P = m.preds;
+  let now = '';
+  if (pred.locked && m.result === null) { // what the rule would say with the newest results
+    const d = E.predictWith(freezeContext(m), m);
+    if (d.pick !== pred.pick) now = `<div class="wy-leg"><span class="wy-b" style="color:var(--warn)">📈 ${d.pick === null ? '⏭️ Skip' : `<b style="color:${TC[d.pick]}">${esc(tn[d.pick])}</b>`}</span></div>`;
   }
-  let bp = null;
+  // head-to-head of the experts who disagree here: when they disagreed before, who was right
+  const open = P.map((_, i) => i).filter(i => E.isOpen(P[i])), tiles = [];
   for (const i of open) for (const j of open) {
-    if (j <= i || P[i] !== P[j]) continue;
-    const g = S.agree[i][j];
-    if (g.n >= 5 && (!bp || g.c / g.n > bp.g.c / bp.g.n)) bp = { i, j, g };
+    if (j <= i || P[i] === P[j]) continue;
+    const a = S.pair[i][j], b = S.pair[j][i];
+    tiles.push(tile(`⚔️ ${miniAv(i, N)}<span class="mut">vs</span>${miniAv(j, N)}`,
+      `${stack(a.c, b.c, TC[P[i]], TC[P[j]])}<div class="wy-leg"><b style="color:${TC[P[i]]}">${a.c}</b><b style="color:${TC[P[j]]}">${b.c}</b></div>`));
   }
-  if (bp) tiles.push(tile(`🤝 ${miniAv(bp.i, N)}${miniAv(bp.j, N)}`,
-    `${recBar(bp.g.c, bp.g.n, TC[P[bp.i]])}<div class="wy-leg"><b>${pc0(bp.g.c / bp.g.n)}</b><span class="mut">${bp.g.c}/${bp.g.n}</span></div>`));
-  open.forEach(i => {
-    const ro = E.roleOf(P, i), r = S.ex[i].cat.min;
-    if (ro.cat !== 'min' || ro.agree !== 1) return;
-    tiles.push(tile(`👤 ${miniAv(i, N)} <i class="wy-dot" style="background:${TC[P[i]]}"></i>`,
-      `${recBar(r ? r.c : 0, r ? r.n : 0, TC[P[i]])}<div class="wy-leg"><b>${r && r.n ? pc0(r.c / r.n) : '—'}</b><span class="mut">${r ? r.c : 0}/${r ? r.n : 0}</span></div>`));
-  });
-  const hist = tiles.length ? `<div class="wy-tiles">${tiles.join('')}</div>` : '';
-
-  // 5. internal models: bar grows toward the team the model backs; faded = low weight
-  const wmax = Math.max(...E.MODELS.map(md => pred.w[md.id] || 0)) || 1;
-  const models = `<div class="wy-sec"><div class="wy-h"><span>🧠 Models</span><span><b style="color:var(--t0)">${esc(tn[0])}</b> ◀ ▶ <b style="color:var(--t1)">${esc(tn[1])}</b></span></div>
-    ${E.MODELS.map(md => {
-      const p = pred.probs[md.id], d = Math.min(1, Math.abs(p - 0.5) * 2) * 100, w = pred.w[md.id] || 0;
-      return `<div class="wy-mrow" style="opacity:${(0.35 + 0.65 * w / wmax).toFixed(2)}"><span class="wy-mn">${md.name}</span>
-        <div class="dv"><div class="dvl"><i style="width:${p > 0.5 ? d.toFixed(1) : 0}%"></i></div><div class="dvr"><i style="width:${p < 0.5 ? d.toFixed(1) : 0}%"></i></div></div>
-        <span class="wy-num mut">${pc0(w)}</span></div>`;
-    }).join('')}</div>`;
-
-  return `<div class="detbox wy">${dec}${exp}${splitSec}${hist}${models}</div>`;
+  const h2h = tiles.length ? `<div class="wy-tiles">${tiles.join('')}</div>` : '';
+  return `<div class="detbox wy"><div class="wy-sec">${decisionHtml(pred, m, S)}${now}</div>${h2h}</div>`;
 }
 
 function renderExperts() {
   const S = R.S, N = names();
-  const cf = r => (r ? frac(r.c, r.n) : '<span class="mut">—</span>');
-  let h = '<table><thead><tr><th>Expert</th><th>Overall</th><th>Last 10</th><th>Streak</th><th>Majority me</th><th>Minority me</th><th>Tie (2-2 / 1-1)</th><th>Akela open</th><th>Paid</th></tr></thead><tbody>';
-  S.ex.forEach((e, i) => {
-    const l10 = e.hist.slice(-10), l10c = l10.reduce((a, b) => a + b, 0);
+  let h = '<table><thead><tr><th>Expert</th><th>Overall</th><th>Last 10</th><th>Streak</th><th>Paid</th></tr></thead><tbody>';
+  allIdx().sort(byRecord(S)).forEach(i => {
+    const e = S.ex[i], l10 = e.hist.slice(-10), l10c = l10.reduce((a, b) => a + b, 0);
     const st = e.streak > 0 ? `<span class="ok">🔥 ${e.streak}W</span>` : e.streak < 0 ? `<span class="no">${-e.streak}L</span>` : '—';
-    h += `<tr><td style="${ec(i)}"><span class="dot"></span><b>${esc(N[i])}</b></td><td>${frac(e.c, e.n)}</td><td>${frac(l10c, l10.length)}</td><td>${st}</td>
-      <td>${cf(e.cat.maj)}</td><td>${cf(e.cat.min)}</td><td>${cf(e.cat.tie)}</td><td>${cf(e.cat.solo)}</td>
+    h += `<tr><td style="${ec(i)}"><span class="dot"></span><b>${esc(N[i])}</b>${S.leader === i ? ' 🧭' : ''}</td><td>${frac(e.c, e.n)}</td><td>${frac(l10c, l10.length)}</td><td>${st}</td>
       <td>${e.paid || '—'}${e.paidRev.n ? `<div class="small">revealed: ${frac(e.paidRev.c, e.paidRev.n)}</div>` : ''}</td></tr>`;
   });
   h += '</tbody></table>';
-
   const act = allIdx();
-  h += '<h2 style="margin-top:20px;font-size:14px">Head-to-Head</h2><table><thead><tr><th></th>' +
-    act.map(j => `<th>vs ${esc(N[j])}</th>`).join('') + '</tr></thead><tbody>';
-  for (const i of act) {
-    h += `<tr><td style="${ec(i)}"><span class="dot"></span><b>${esc(N[i])}</b></td>`;
-    for (const j of act) h += i === j ? '<td class="mut">—</td>' : `<td>${frac(S.pair[i][j].c, S.pair[i][j].n)}</td>`;
-    h += '</tr>';
+  if (act.length > 1) {
+    h += '<h2 style="margin-top:20px;font-size:14px">⚔️ Alag hone pe kaun sahi</h2><table><thead><tr><th></th>' +
+      act.map(j => `<th>vs ${esc(N[j])}</th>`).join('') + '</tr></thead><tbody>';
+    for (const i of act) {
+      h += `<tr><td style="${ec(i)}"><span class="dot"></span><b>${esc(N[i])}</b></td>`;
+      for (const j of act) h += i === j ? '<td class="mut">—</td>' : `<td>${frac(S.pair[i][j].c, S.pair[i][j].n)}</td>`;
+      h += '</tr>';
+    }
+    h += '</tbody></table>';
   }
-  $('#expertTbl').innerHTML = h + '</tbody></table>';
+  $('#expertTbl').innerHTML = h;
 }
 
-function renderSplit() {
-  const S = R.S;
-  const keys = E.splitSort(Object.keys(S.split));
-  if (!keys.length) { $('#splitTbl').innerHTML = '<div class="empty">Abhi data nahi</div>'; return; }
-  const rows = keys.map(k => {
-    const s = S.split[k], sys = EV.bySplit[k] || { c: 0, n: 0 };
-    const [a, b] = k.split('-').map(Number), tie = a === b;
-    return `<tr><td><b>${k}</b> <span class="mut small">${a + b} open</span></td><td>${s.n}</td>
-      <td>${tie ? '<span class="mut">n/a</span>' : frac(s.c, s.n)}</td>
-      <td>${tie ? '<span class="mut">n/a</span>' : frac(s.n - s.c, s.n)}</td>
-      <td>${frac(sys.c, sys.n)}</td></tr>`;
+// how often each kind of decision came up, and how right it was; and whom the system went with
+function renderKinds() {
+  const N = names();
+  const rows = E.KINDS.map(k => {
+    const b = EV.byKind[k];
+    if (!b || !b.n) return '';
+    return `<tr><td>${KIND[k].ic} ${KIND[k].t}</td><td>${b.n}</td><td>${NO_PICK.includes(k) ? '<span class="mut">—</span>' : frac(b.c, b.n)}</td></tr>`;
   }).join('');
-  $('#splitTbl').innerHTML = `<table><thead><tr><th>Split (open votes)</th><th>Matches</th><th>Majority jeeti</th><th>Minority jeeti</th><th>System accuracy</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-function renderPatterns() {
-  // with 10 experts exact groupings rarely repeat, so show which pairs are strongest when they agree
-  const N = names(), S = R.S, pairs = [], act = allIdx();
-  for (const i of act) for (const j of act) {
-    if (j <= i) continue;
-    const g = S.agree[i][j];
-    if (g.n >= 3) pairs.push({ i, j, g, r: (g.c + 1) / (g.n + 2) });
-  }
-  if (!pairs.length) { $('#patTbl').innerHTML = '<div class="empty">Abhi data nahi</div>'; return; }
-  pairs.sort((x, y) => y.r - x.r || y.g.n - x.g.n);
-  const show = pairs.length > 16 ? pairs.slice(0, 8).concat(pairs.slice(-8)) : pairs;
-  const rows = show.map(({ i, j, g }) => `<tr><td style="${ec(i)}"><span class="dot"></span>${esc(N[i])} <span class="mut">+</span>
-    <span style="${ec(j)}"><span class="dot"></span>${esc(N[j])}</span></td><td>${g.n}</td><td>${frac(g.c, g.n)}</td></tr>`).join('');
-  $('#patTbl').innerHTML = `<table><thead><tr><th>Jab ye dono saath hon</th><th>Times</th><th>Sahi</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-function renderBuckets() {
-  const desc = { STRONG: '72%+', GOOD: '62–72%', LEAN: '55–62%', RISKY: '< 55%' };
-  const rows = EV.buckets.map(b => `<tr><td><span class="pill ${b.lab}">${b.lab}</span></td><td>${desc[b.lab]}</td><td>${b.n}</td><td>${frac(b.c, b.n)}</td></tr>`).join('');
-  $('#bucketTbl').innerHTML = `<table><thead><tr><th>Level</th><th>System confidence</th><th>Picks</th><th>Actual accuracy</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-function renderModels() {
-  const rows = E.MODELS.map(md => {
-    const mc = EV.models[md.id];
-    return `<tr><td><b>${md.name}</b></td><td>${frac(mc.c, mc.n)}</td>
-      <td><div class="bar"><i style="width:${(R.w[md.id] * 100).toFixed(1)}%"></i></div></td><td>${pct(R.w[md.id])}</td></tr>`;
-  }).join('');
-  $('#modelTbl').innerHTML = `<table><thead><tr><th>Model</th><th>Accuracy</th><th>Current weight</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  const fol = N.map(() => ({ c: 0, n: 0 }));
+  R.rows.forEach(({ m, pred }) => {
+    if (!E.isDone(m) || pred.pick === null || pred.kind === 'agree' || !validIdx(pred.follow, N)) return;
+    fol[pred.follow].n++; if (pred.pick === m.result) fol[pred.follow].c++;
+  });
+  const frows = allIdx().filter(i => fol[i].n).map(i => `<tr><td style="${ec(i)}"><span class="dot"></span>👉 <b>${esc(N[i])}</b></td><td>${fol[i].n}</td><td>${frac(fol[i].c, fol[i].n)}</td></tr>`).join('');
+  $('#kindTbl').innerHTML = rows || frows
+    ? `<table><thead><tr><th></th><th>Matches</th><th>Sahi</th></tr></thead><tbody>${rows}${frows}</tbody></table>`
+    : '<div class="empty">Abhi data nahi</div>';
 }
 
 function renderChart() {
@@ -1319,19 +1223,17 @@ function renderChart() {
   const W = 600, H = 230, pl = 38, pr = 10, pt = 10, pb = 22, n = s.length;
   const x = i => pl + (W - pl - pr) * i / (n - 1);
   const y = v => pt + (H - pt - pb) * (1 - v);
-  const path = key => s.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(d[key]).toFixed(1)}`).join('');
+  const path = s.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   let g = '';
   [0, 0.25, 0.5, 0.75, 1].forEach(v => {
     g += `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v === 0.5 ? 'stroke-dasharray="4 4"' : ''}/>
       <text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--mut)">${v * 100}%</text>`;
   });
-  g += `<text x="${W - pr}" y="${H - 4}" text-anchor="end" font-size="11" fill="var(--mut)">match ${n}</text>
-        <text x="${pl}" y="${H - 4}" font-size="11" fill="var(--mut)">match 1</text>`;
+  g += `<text x="${W - pr}" y="${H - 4}" text-anchor="end" font-size="11" fill="var(--mut)">pick ${n}</text>
+        <text x="${pl}" y="${H - 4}" font-size="11" fill="var(--mut)">pick 1</text>`;
   $('#chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Cumulative accuracy">${g}
-    <path d="${path('m')}" fill="none" stroke="var(--warn)" stroke-width="2"/>
-    <path d="${path('s')}" fill="none" stroke="var(--acc)" stroke-width="2.5"/></svg>
-    <div class="legend"><span><i style="background:var(--acc)"></i>System (${pct(s[n - 1].s)})</span>
-    <span><i style="background:var(--warn)"></i>Simple Majority (${pct(s[n - 1].m)})</span></div>`;
+    <path d="${path}" fill="none" stroke="var(--acc)" stroke-width="2.5"/></svg>
+    <div class="legend"><span><i style="background:var(--acc)"></i>System (${pct(s[n - 1])})</span></div>`;
 }
 
 /* ---------- events ---------- */
@@ -1608,19 +1510,19 @@ $('#btnCsv').addEventListener('click', () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const N = names(), vis = allIdx();
   const lines = [['#', 'Date', 'Team 1', 'Team 2', 'Note', ...vis.map(i => N[i]),
-    'Split', 'System Pick', 'Confidence', 'Level', 'Winner', 'System Correct'].map(q).join(',')];
+    'Split', 'System Pick', 'Reason', 'Followed', 'Winner', 'System Correct'].map(q).join(',')];
   R.rows.forEach(({ m, pred }, k) => {
     const tn = [m.t1, m.t2], done = E.isDone(m);
     const cell = i => { const p = m.preds[i]; return p === -1 ? '' : p !== null ? tn[p] : E.isOpen(m.revealed[i]) ? 'PAID → ' + tn[m.revealed[i]] : 'PAID'; };
     lines.push([k + 1, m.date, m.t1, m.t2, m.note || '', ...vis.map(cell), E.splitOf(m.preds).key,
-      tn[pred.pick], (pred.conf * 100).toFixed(1) + '%', pred.verdict,
-      done ? tn[m.result] : m.result === 'NR' ? 'Abandoned' : '', done ? (pred.pick === m.result ? 'YES' : 'NO') : ''].map(q).join(','));
+      pred.pick === null ? 'SKIP' : tn[pred.pick], (KIND[pred.kind] || KIND.tie).t, pred.kind !== 'agree' && validIdx(pred.follow, N) ? N[pred.follow] : '',
+      done ? tn[m.result] : m.result === 'NR' ? 'Abandoned' : '', done ? (pred.pick === null ? 'SKIP' : pred.pick === m.result ? 'YES' : 'NO') : ''].map(q).join(','));
   });
   download(`cricket-predictor-${today()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
 });
 $('#btnReset').addEventListener('click', async () => {
   if (state.matches.some(m => m.result !== null) && !(await requirePassword('Reset se saare settled matches delete honge', true))) return;
-  if (!confirm('Server se SAARE matches aur experts ka poora data delete ho jayega. Naam bhi A–F ho jayenge. Ye wapas nahi aayega, pehle Backup le lo. Pakka reset karna hai?')) return;
+  if (!confirm('Server se SAARE matches aur experts ka poora data delete ho jayega. Sirf 2 experts (A, B) bachenge. Ye wapas nahi aayega, pehle Backup le lo. Pakka reset karna hai?')) return;
   resetForm();
   replaceAll(defaultExperts(), []);
 });
