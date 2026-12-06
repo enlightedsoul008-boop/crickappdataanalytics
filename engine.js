@@ -1,25 +1,57 @@
-// Prediction engine: "follow the more accurate expert".
-// Rules for one match, using only results of matches before it:
-//   0. only one expert is open (the other is paid)      → his team             (kind 'solo')
-//      (a forced choice: it does not count as "whom the system went with last time")
-//   1. every open expert says the same team            → that team            (kind 'agree')
-//   2. they differ, one expert has the best accuracy   → that expert's team   (kind 'leader')
-//      accuracy = right / counted, from the very first match; an expert with no record yet ranks lowest
-//   3. they differ and the best accuracies are equal   → the expert the system followed last time,
-//      if he is one of them                             (kind 'stay')
-//   4. otherwise (no one followed yet / no open pick)   → no prediction       (kind 'tie' / 'noopen')
+// Prediction engine: learns from completed matches and combines several
+// "mini models" whose weights adapt to how well each one has actually performed.
+// Works for any number of experts (the app uses 10).
 // A prediction value is 0 (team 1), 1 (team 2), null (paid / hidden) or -1 (expert not tracked for that match).
-// m.preds    = what was known when the match was entered (drives the prediction)
-// m.revealed = paid picks that became known only later (they still count in that expert's accuracy)
+// m.preds    = what was known when the match was entered (drives the prediction + situation stats)
+// m.revealed = paid picks that became known only later (used only to learn expert records)
 (function (root) {
   'use strict';
 
-  const KINDS = ['agree', 'solo', 'leader', 'stay', 'tie', 'noopen'];
-  const CHOSEN = ['leader', 'stay']; // decisions that set "whom the system went with last time"
+  // Tunables (benchmarked; see run(matches, names, opts) to override for experiments).
+  const DEFAULTS = {
+    eta: 0.35,    // learning rate for model weights (higher = faster shift to winners)
+    share: 0.02,  // keeps every model alive so the mix can re-adapt when patterns change
+    calLr: 0.05,  // online confidence calibration speed
+    damp: 0.6,    // how much one expert's vote counts in the vote-combining models
+    prior: 4,     // pseudo-matches pulling a new expert's accuracy toward 50%
+    decay: 1,     // per-match fade of old results in expert accuracy (1 = never fade)
+    shrink: 0,    // confidence held back while little is known: × n / (n + shrink)
+    lrRate: 0.1,  // learning speed of the learned-weights model (0 = model switched off)
+    lrL2: 0.02,   // keeps learned weights small until there is evidence
+  };
+  const CAL_MIN = 0.3, CAL_MAX = 3;
+  let cfg = DEFAULTS;
+
+  const MODELS = [
+    { id: 'maj',  name: 'Simple Majority' },
+    { id: 'acc',  name: 'Expert Accuracy' },
+    { id: 'role', name: 'Majority / Minority Role' },
+    { id: 'pat',  name: 'Pattern / Group Memory' },
+    { id: 'form', name: 'Recent Form' },
+    { id: 'team', name: 'Team-specific' },
+    { id: 'h2h',  name: 'Head-to-Head' },
+    { id: 'lrn',  name: 'Learned Weights' },
+    { id: 'side', name: 'Side Group Memory' },
+  ];
+
+  const BUCKETS = [
+    { lab: 'STRONG', min: 0.72 },
+    { lab: 'GOOD',   min: 0.62 },
+    { lab: 'LEAN',   min: 0.55 },
+    { lab: 'RISKY',  min: 0 },
+  ];
+
+  const cnt = () => ({ c: 0, n: 0 });
+  const get = (o, k) => o[k] || (o[k] = cnt());
+  const rate = (c, n, prior = 0.5, k = 2) => (c + prior * k) / (n + k);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const logit = p => Math.log(p / (1 - p));
+  const sig = z => 1 / (1 + Math.exp(-z));
+  const norm = s => String(s || '').trim().toLowerCase();
   const isDone = m => m.result === 0 || m.result === 1;
   const isOpen = p => p === 0 || p === 1;
   const isPaid = p => p === null;
-  const norm = s => String(s || '').trim().toLowerCase();
+  const pc = x => Math.round(x * 100) + '%';
 
   // Pads/truncates a match to n experts; missing experts become -1 (not tracked).
   function fit(m, n) {
@@ -34,9 +66,47 @@
     return { ...m, preds, revealed };
   }
 
+  // Role of an open expert among the open votes.
+  // key = exact situation ("3/4" = agrees with 2 others out of 4 open), cat = broad bucket.
+  function roleOf(P, i) {
+    const k = P.filter(isOpen).length, agree = P.filter(x => x === P[i]).length;
+    const cat = k === 1 ? 'solo' : agree * 2 > k ? 'maj' : agree * 2 < k ? 'min' : 'tie';
+    return { key: agree + '/' + k, cat, agree, k };
+  }
+
   function splitOf(P) {
     const v0 = P.filter(x => x === 0).length, v1 = P.filter(x => x === 1).length;
-    return { key: Math.max(v0, v1) + '-' + Math.min(v0, v1), majTeam: v0 > v1 ? 0 : v1 > v0 ? 1 : null, v0, v1, k: v0 + v1, paid: P.filter(isPaid).length };
+    return {
+      key: Math.max(v0, v1) + '-' + Math.min(v0, v1),
+      majTeam: v0 > v1 ? 0 : v1 > v0 ? 1 : null,
+      v0, v1, k: v0 + v1, paid: P.filter(isPaid).length,
+    };
+  }
+
+  // Split keys ordered: more open votes first, then more one-sided first.
+  function splitSort(keys) {
+    const parse = k => k.split('-').map(Number);
+    return keys.slice().sort((x, y) => {
+      const [a1, b1] = parse(x), [a2, b2] = parse(y);
+      return (a2 + b2) - (a1 + b1) || (a2 - b2) - (a1 - b1);
+    });
+  }
+
+  // Grouping of experts, normalised so the first open expert is always on side "0"; "x" = not open.
+  function patternKey(P) {
+    const f = P.find(isOpen);
+    return P.map(x => (isOpen(x) ? String(x ^ f) : 'x')).join('');
+  }
+
+  function patternSides(key, names) {
+    const a = [], b = [], off = [];
+    key.split('').forEach((ch, i) => (ch === '0' ? a : ch === '1' ? b : off).push(names[i]));
+    return { a, b, off };
+  }
+
+  function patternLabel(key, names) {
+    const { a, b } = patternSides(key, names);
+    return b.length ? a.join('+') + ' vs ' + b.join('+') : a.join('+') + (a.length > 1 ? ' (sab same)' : ' (akela open)');
   }
 
   // Decision-time picks with later-revealed paid picks filled in.
@@ -53,133 +123,312 @@
     return m;
   }
 
+  const grid = n => Array.from({ length: n }, () => Array.from({ length: n }, cnt));
+
   function newStats(n) {
     const ex = [];
-    for (let i = 0; i < n; i++) ex.push({ c: 0, n: 0, hist: [], streak: 0, paid: 0, paidRev: { c: 0, n: 0 } });
-    // pair[i][j]: matches where i and j picked different teams and i was right
-    const pair = Array.from({ length: n }, () => Array.from({ length: n }, () => ({ c: 0, n: 0 })));
-    const grid = () => Array.from({ length: n }, () => Array.from({ length: n }, () => ({ c: 0, n: 0 })));
-    // same[i][j]: matches where both teams are known (revealed paid picks too); c = how often they said the same team
-    // paidSame[i][j]: i was paid (team revealed later) and j open; c = how often i's paid team was j's team
-    // solo[j]: j was the only open expert (the rest paid); c = how often j was right then
-    return { size: n, n: 0, ex, pair, leader: null, same: grid(), paidSame: grid(), solo: Array.from({ length: n }, () => ({ c: 0, n: 0 })) };
+    for (let i = 0; i < n; i++) ex.push({ c: 0, n: 0, dc: 0, dn: 0, paid: 0, paidRev: cnt(), hist: [], streak: 0, teams: {}, role: {}, cat: {} });
+    // pair[i][j]: i right when i and j disagreed; agree[i][j]: both right when they agreed
+    // lw: one learned weight per expert (online logistic regression on the votes)
+    // sides[key]: the exact group of open experts that stood on one side (key = their indices), how often that side
+    // won, overall and separately when the group was the majority / the minority / a tie
+    return { size: n, n: 0, ex, pair: grid(n), agree: grid(n), split: {}, pattern: {}, lw: Array(n).fill(0), sides: {} };
   }
 
-  // ---- "andaza": when one expert is open and the other paid, guess the paid team and each team's chance ----
-  // Display only: the pick itself always follows the rule in decide(). Uses only the matches before this one.
-  const K = 3; // how many matches of evidence the fallback is worth
-  const blend = (c, n, prior) => (c + K * prior) / (n + K);
-  const lap = (c, n) => (c + 1) / (n + 2);
-  function paidInsight(S, P) {
-    const open = P.map((_, i) => i).filter(i => isOpen(P[i])), paid = P.map((_, i) => i).filter(i => isPaid(P[i]));
-    if (open.length !== 1 || paid.length !== 1) return null;
-    const j = open[0], i = paid[0], ps = S.paidSame[i][j], ag = S.same[i][j];
-    const ei = S.ex[i], ej = S.ex[j];
-    const qSame = blend(ps.c, ps.n, lap(ag.c, ag.n));                  // chance i's paid team == j's team
-    const accI = blend(ei.paidRev.c, ei.paidRev.n, lap(ei.c, ei.n));   // i right when paid
-    const accJ = blend(S.solo[j].c, S.solo[j].n, lap(ej.c, ej.n));     // j right when he is the only open one
-    // chance that j's team wins, averaged over i's two possible hidden teams (each expert right with his rate)
-    const bothSay = accI * accJ / (accI * accJ + (1 - accI) * (1 - accJ));
-    const split = accJ * (1 - accI) / (accJ * (1 - accI) + (1 - accJ) * accI);
-    const pTeamJ = qSame * bothSay + (1 - qSame) * split;
-    return { open: j, paid: i, team: P[j], qSame, accI, accJ, pTeamJ,
-      counts: { paidSame: { ...ps }, same: { ...ag }, paidRev: { ...ei.paidRev }, solo: { ...S.solo[j] } } };
-  }
-
-  // a/b vs c/d without rounding; an expert with no record yet ranks below everybody
-  const cmpAcc = (x, y) => (x.n === 0 || y.n === 0 ? (x.n ? 1 : 0) - (y.n ? 1 : 0) : x.c * y.n - y.c * x.n);
-
-  function decide(S, P) {
-    const open = P.map((_, i) => i).filter(i => isOpen(P[i]));
-    const recs = open.map(i => ({ i, team: P[i], c: S.ex[i].c, n: S.ex[i].n }));
-    const base = { recs, leaderBefore: S.leader, n: S.n };
-    if (!open.length) return { ...base, pick: null, kind: 'noopen', follow: null };
-    if (open.length === 1) return { ...base, pick: P[open[0]], kind: 'solo', follow: open[0] };
-    if (open.every(i => P[i] === P[open[0]])) return { ...base, pick: P[open[0]], kind: 'agree', follow: null };
-    let best = [open[0]];
-    for (const i of open.slice(1)) {
-      const d = cmpAcc(S.ex[i], S.ex[best[0]]);
-      if (d > 0) best = [i]; else if (d === 0) best.push(i);
-    }
-    if (best.length === 1) return { ...base, pick: P[best[0]], kind: 'leader', follow: best[0] };
-    if (best.every(i => P[i] === P[best[0]])) return { ...base, pick: P[best[0]], kind: 'leader', follow: best[0] }; // tied experts agree
-    if (S.leader !== null && best.includes(S.leader)) return { ...base, pick: P[S.leader], kind: 'stay', follow: S.leader };
-    return { ...base, pick: null, kind: 'tie', follow: null };
+  const sideKey = idx => idx.slice().sort((a, b) => a - b).join(',');
+  // the two sides of a match: open experts only (paid picks are not part of the decision-time situation)
+  function sidesOf(P) {
+    const sp = splitOf(P);
+    return [0, 1].map(team => {
+      const idx = P.map((p, i) => (p === team ? i : -1)).filter(i => i >= 0);
+      return { team, idx, key: sideKey(idx), role: sp.majTeam === null ? 'tie' : sp.majTeam === team ? 'maj' : 'min' };
+    });
   }
 
   function update(S, m) {
-    const P = m.preds, F = fullPreds(m), r = m.result;
+    const P = m.preds, F = fullPreds(m), r = m.result, n = S.size;
     F.forEach((p, i) => {
       const e = S.ex[i];
       if (isPaid(P[i])) e.paid++;
       if (!isOpen(p)) return;
       const ok = p === r ? 1 : 0;
-      e.c += ok; e.n++; e.hist.push(ok);
+      e.c += ok; e.n++;
+      e.dc = e.dc * cfg.decay + ok; e.dn = e.dn * cfg.decay + 1;
+      e.hist.push(ok);
       e.streak = ok ? (e.streak >= 0 ? e.streak + 1 : 1) : (e.streak <= 0 ? e.streak - 1 : -1);
-      if (!isOpen(P[i])) { e.paidRev.c += ok; e.paidRev.n++; }
+      [norm(m.t1), norm(m.t2)].forEach(t => { const tc = get(e.teams, t); tc.c += ok; tc.n++; });
+      if (!isOpen(P[i])) { e.paidRev.c += ok; e.paidRev.n++; return; }
+      // role records describe the situation that was visible at decision time
+      const ro = roleOf(P, i);
+      const a = get(e.role, ro.key); a.c += ok; a.n++;
+      const b = get(e.cat, ro.cat); b.c += ok; b.n++;
     });
-    for (let i = 0; i < S.size; i++) for (let j = 0; j < S.size; j++) {
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       if (i === j || !isOpen(F[i]) || !isOpen(F[j])) continue;
-      S.same[i][j].n++; if (F[i] === F[j]) S.same[i][j].c++;
-      if (isPaid(P[i]) && isOpen(P[j])) { S.paidSame[i][j].n++; if (F[i] === F[j]) S.paidSame[i][j].c++; }
-      if (F[i] === F[j]) continue;
-      S.pair[i][j].n++; if (F[i] === r) S.pair[i][j].c++;
+      const cell = F[i] !== F[j] ? S.pair[i][j] : S.agree[i][j];
+      cell.n++; if (F[i] === r) cell.c++;
     }
-    const open = P.map((_, i) => i).filter(i => isOpen(P[i]));
-    if (open.length === 1 && P.some(isPaid)) { S.solo[open[0]].n++; if (P[open[0]] === r) S.solo[open[0]].c++; }
+    const sp = splitOf(P), s = get(S.split, sp.key);
+    s.n++; if (sp.majTeam !== null && sp.majTeam === r) s.c++;
+    const pt = get(S.pattern, patternKey(P));
+    pt.n++; if (P.find(isOpen) === r) pt.c++;
+    sidesOf(P).forEach(sd => {
+      if (!sd.idx.length) return;
+      const g = S.sides[sd.key] || (S.sides[sd.key] = { c: 0, n: 0, maj: cnt(), min: cnt(), tie: cnt() });
+      const won = sd.team === r ? 1 : 0;
+      g.n++; g.c += won; g[sd.role].n++; g[sd.role].c += won;
+    });
+    // learned weights: one gradient step on this match. Experts who move together share the credit,
+    // instead of each being counted in full as the vote-combining models do.
+    if (cfg.lrRate > 0) {
+      const x = F.map(p => (p === 0 ? 1 : p === 1 ? -1 : 0));
+      const z = x.reduce((a, v, i) => a + v * S.lw[i], 0), err = (r === 0 ? 1 : 0) - sig(z);
+      x.forEach((v, i) => { if (v) S.lw[i] += cfg.lrRate * (err * v - cfg.lrL2 * S.lw[i]); });
+    }
     S.n++;
   }
 
-  // Walk-forward over matches in learning order: every match is decided from the matches before it only.
-  function run(matches, names) {
-    const n = names.length, S = newStats(n), rows = [];
-    for (const raw of matches) {
-      const m = fit(raw, n);
-      const pred = decide(S, m.preds);
-      if (pred.kind === 'solo') pred.insight = paidInsight(S, m.preds); // knowledge before this match only
-      rows.push({ m, pred });
-      // "who the system went with last time": for a locked match, whom it really went with when locked
-      const f = raw.lockedFollow !== undefined ? raw.lockedFollow : CHOSEN.includes(pred.kind) ? pred.follow : null;
-      if (f !== null && f >= 0 && f < n) S.leader = f;
-      if (isDone(m)) update(S, m);
-    }
-    return { rows, S, size: n };
+  // Naive-Bayes style vote: each open expert pushes toward their pick by log-odds of their accuracy.
+  // Damped because experts are rarely fully independent; final calibration fixes the rest.
+  function nb(P, accs, damp) {
+    let z = 0;
+    P.forEach((p, i) => { if (isOpen(p)) z += (p === 0 ? 1 : -1) * logit(clamp(accs[i], 0.1, 0.9)); });
+    return sig(z * damp);
   }
 
-  function predictWith(R, raw) {
-    const m = fit(raw, R.size), pred = decide(R.S, m.preds);
-    if (pred.kind === 'solo') pred.insight = paidInsight(R.S, m.preds);
+  // Every model returns P(team 1 wins).
+  function modelProbs(S, m) {
+    const P = m.preds, out = {}, n = S.size;
+    const sp = splitOf(P);
+    const overall = S.ex.map(e => rate(e.dc, e.dn, 0.5, cfg.prior));
+    const damp = cfg.damp;
+
+    out.maj = clamp(0.5 + 0.3 * (sp.v0 - sp.v1) / n, 0.05, 0.95);
+
+    out.acc = nb(P, overall, damp);
+
+    // exact situation record, backed off to the broad role bucket, backed off to overall accuracy
+    out.role = nb(P, S.ex.map((e, i) => {
+      if (!isOpen(P[i])) return 0.5;
+      const ro = roleOf(P, i), c = e.cat[ro.cat] || cnt(), r = e.role[ro.key] || cnt();
+      return rate(r.c, r.n, rate(c.c, c.n, overall[i], 3), 3);
+    }), damp);
+
+    // Group memory: how often each agreeing pair was right together; the exact grouping's own
+    // history (when it has repeated) refines that.
+    let za = 0, ka = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (!isOpen(P[i]) || P[i] !== P[j]) continue;
+      const g = S.agree[i][j];
+      za += (P[i] === 0 ? 1 : -1) * logit(clamp(rate(g.c, g.n, (overall[i] + overall[j]) / 2, 3), 0.1, 0.9));
+      ka++;
+    }
+    const group = ka ? sig((za / ka) * 1.5) : out.acc;
+    const first = P.find(isOpen);
+    const pt = S.pattern[patternKey(P)] || cnt();
+    const side0 = rate(pt.c, pt.n, first === 0 ? group : 1 - group, 3);
+    out.pat = first === 0 ? side0 : 1 - side0;
+
+    out.form = nb(P, S.ex.map((e, i) => {
+      const h = e.hist.slice(-8);
+      return rate(h.reduce((a, b) => a + b, 0), h.length, overall[i], 2);
+    }), damp);
+
+    const t1 = norm(m.t1), t2 = norm(m.t2);
+    out.team = nb(P, S.ex.map((e, i) => {
+      const a = e.teams[t1] || cnt(), b = e.teams[t2] || cnt();
+      return rate(a.c + b.c, a.n + b.n, overall[i], 3);
+    }), damp);
+
+    let z = 0, k = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (!isOpen(P[i]) || !isOpen(P[j]) || P[i] === P[j]) continue;
+      const pr = S.pair[i][j];
+      z += (P[i] === 0 ? 1 : -1) * logit(clamp(rate(pr.c, pr.n, 0.5, 2), 0.1, 0.9));
+      k++;
+    }
+    out.h2h = k ? sig((z / k) * 1.5) : out.maj;
+
+    out.lrn = clamp(sig(P.reduce((a, p, i) => a + (p === 0 ? 1 : p === 1 ? -1 : 0) * S.lw[i], 0)), 0.02, 0.98);
+
+    // Side Group Memory: how often each side's exact group won before; neutral (0.5) for a group never seen
+    const sideRate = sd => { if (!sd.idx.length) return 0.5; const g = S.sides[sd.key]; return g ? rate(g.c, g.n, 0.5, 4) : 0.5; };
+    const [s0, s1] = sidesOf(P).map(sideRate);
+    out.side = sig((logit(clamp(s0, 0.05, 0.95)) - logit(clamp(s1, 0.05, 0.95))) / 2);
+
+    return out;
+  }
+
+  function weightsFrom(lw) {
+    const ids = Object.keys(lw), mx = Math.max(...ids.map(k => lw[k]));
+    const w = {}; let s = 0;
+    ids.forEach(k => { w[k] = Math.exp(lw[k] - mx); s += w[k]; });
+    ids.forEach(k => { w[k] /= s; });
+    return w;
+  }
+
+  const mix = (probs, w) => MODELS.reduce((p, md) => p + w[md.id] * probs[md.id], 0);
+  // Scales confidence (never flips the pick): cal > 1 sharpens, < 1 softens.
+  const calibrate = (pRaw, cal) => sig(cal * logit(clamp(pRaw, 1e-4, 1 - 1e-4)));
+
+  function finalize(pRaw, cal, probs, w, m, S) {
+    let pick;
+    if (Math.abs(pRaw - 0.5) > 1e-9) pick = pRaw > 0.5 ? 0 : 1;
+    else {
+      const sp = splitOf(m.preds);
+      if (sp.majTeam !== null) pick = sp.majTeam;
+      else {
+        let best = -1;
+        S.ex.forEach((e, i) => {
+          if (isOpen(m.preds[i]) && (best < 0 || rate(e.c, e.n) > rate(S.ex[best].c, S.ex[best].n))) best = i;
+        });
+        pick = m.preds[best];
+      }
+    }
+    const pCal = calibrate(pRaw, cal);
+    // with little history, hold confidence back (the pick itself never changes)
+    const p = cfg.shrink > 0 ? 0.5 + (pCal - 0.5) * (S.n / (S.n + cfg.shrink)) : pCal;
+    const conf = Math.max(p, 1 - p);
+    const verdict = BUCKETS.find(b => conf >= b.min).lab;
+    return { p, pCal, pRaw, pick, conf, verdict, probs, w: { ...w }, n: S.n };
+  }
+
+  function insights(S, m, names, pick) {
+    const P = m.preds, out = [], tn = [m.t1, m.t2];
+    const recOf = r => (r && r.n ? `${r.c}/${r.n} sahi (${pc(r.c / r.n)})` : 'abhi tak koi record nahi');
+
+    const sp = splitOf(P);
+    const paidNames = names.filter((_, i) => isPaid(P[i]));
+    if (paidNames.length) out.push(`💰 Paid: ${paidNames.join(', ')} — system sirf ${sp.k} open prediction se decide kar raha hai.`);
+
+    if (sp.k === 1) {
+      const i = P.findIndex(isOpen), e = S.ex[i];
+      out.push(`Sirf ${names[i]} open hai (${tn[P[i]]}). Overall: ${recOf(e)}. Akela open hone pe: ${recOf(e.cat.solo)}.`);
+      if (pick !== undefined && pick !== P[i]) out.push(`⚠️ System ${names[i]} ke OPPOSITE ja raha hai, kyunki uska record 50% se kam hai.`);
+    } else if (sp.majTeam !== null) {
+      const s = S.split[sp.key];
+      out.push(`${sp.key} split (majority: ${tn[sp.majTeam]}) — pehle ${s && s.n ? `majority ${s.c}/${s.n} baar jeeti (${pc(s.c / s.n)})` : 'is split ka koi data nahi'}.`);
+    } else {
+      out.push(`${sp.key} split — majority nahi hai, system experts ki history se decide karega.`);
+    }
+
+    const key = patternKey(P), pt = S.pattern[key];
+    if (sp.k > 1 && pt && pt.n) {
+      const f = P.find(isOpen);
+      const side0 = names.filter((_, i) => P[i] === f).join('+');
+      out.push(`Ye exact grouping pehle ${pt.n} baar aayi — ${side0} side ${pt.c}/${pt.n} baar sahi (${pc(pt.c / pt.n)}).`);
+    }
+
+    // strongest agreeing pair with enough history
+    let bestPair = null;
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+      if (!isOpen(P[i]) || P[i] !== P[j]) continue;
+      const g = S.agree[i][j];
+      if (g.n >= 5 && (!bestPair || g.c / g.n > bestPair.r)) bestPair = { i, j, r: g.c / g.n, g };
+    }
+    if (bestPair) out.push(`${names[bestPair.i]} + ${names[bestPair.j]} (${tn[P[bestPair.i]]}) — jab ye dono saath hote hain: ${recOf(bestPair.g)}.`);
+
+    P.forEach((p, i) => {
+      if (!isOpen(p)) return;
+      const e = S.ex[i], ro = roleOf(P, i);
+      if (ro.cat === 'min' && ro.agree === 1) out.push(`${names[i]} akela opposite (${tn[p]}) — minority me hote hue ${recOf(e.cat.min)}.`);
+      if (e.streak >= 3) out.push(`🔥 ${names[i]} lagatar ${e.streak} match se sahi.`);
+      if (e.streak <= -3) out.push(`❄️ ${names[i]} lagatar ${-e.streak} match se galat.`);
+    });
+
+    // each side's exact group: how it did before when it stood together on one side
+    if (sp.k > 1) sidesOf(P).forEach(sd => {
+      if (!sd.idx.length) return;
+      const g = S.sides[sd.key], who = sd.idx.map(i => names[i]).join(' + ');
+      out.push(g && g.n ? `👥 ${who} (${tn[sd.team]}) — pehle ${g.n} baar ek taraf: ${g.c} WIN, ${g.n - g.c} LOSS.`
+        : `👥 ${who} (${tn[sd.team]}) — ye group pehli baar ek taraf hai.`);
+    });
+
+    if (S.n >= 5 && sp.k > 1) {
+      // smoothed rate so 1/1 does not outrank 30/45; ties → more matches
+      const sc = e => (e.c + 1) / (e.n + 2);
+      let best = -1;
+      S.ex.forEach((e, i) => {
+        if (!isOpen(P[i]) || !e.n) return;
+        const b = S.ex[best];
+        if (best < 0 || sc(e) > sc(b) || (sc(e) === sc(b) && e.n > b.n)) best = i;
+      });
+      if (best >= 0) out.push(`Open experts me best: ${names[best]} (${pc(S.ex[best].c / S.ex[best].n)}, ${S.ex[best].c}/${S.ex[best].n}) ne ${tn[P[best]]} bola.`);
+    }
+    return out;
+  }
+
+  // Walk-forward: every match is predicted using ONLY the matches before it,
+  // so the accuracy shown for past matches is honest, not hindsight.
+  function run(matches, names, opts) {
+    cfg = opts ? { ...DEFAULTS, ...opts } : DEFAULTS;
+    const n = names.length, S = newStats(n), lw = {};
+    let cal = 1;
+    MODELS.forEach(md => { lw[md.id] = 0; });
+    const rows = [];
+    for (const raw of matches) {
+      const m = fit(raw, n);
+      if (!m.preds.some(isOpen)) continue; // nothing to predict from
+      const probs = modelProbs(S, m), w = weightsFrom(lw);
+      const pred = finalize(mix(probs, w), cal, probs, w, m, S);
+      pred.insights = insights(S, m, names, pred.pick);
+      rows.push({ m, pred });
+      if (isDone(m)) {
+        MODELS.forEach(md => {
+          const pa = m.result === 0 ? probs[md.id] : 1 - probs[md.id];
+          lw[md.id] += cfg.eta * Math.log(clamp(pa, 0.02, 0.98));
+        });
+        const nw = weightsFrom(lw);
+        MODELS.forEach(md => { lw[md.id] = Math.log((1 - cfg.share) * nw[md.id] + cfg.share / MODELS.length); });
+        const y = m.result === 0 ? 1 : 0;
+        cal = clamp(cal - cfg.calLr * (pred.pCal - y) * logit(clamp(pred.pRaw, 1e-4, 1 - 1e-4)), CAL_MIN, CAL_MAX);
+        update(S, m);
+      }
+    }
+    return { rows, S, w: weightsFrom(lw), cal, size: n, cfg };
+  }
+
+  function predictWith(R, raw, names) {
+    cfg = R.cfg || DEFAULTS;
+    const m = fit(raw, R.size);
+    const probs = modelProbs(R.S, m);
+    const pred = finalize(mix(probs, R.w), R.cal, probs, R.w, m, R.S);
+    pred.insights = insights(R.S, m, names, pred.pick);
     return pred;
   }
 
   function evaluate(rows) {
-    const ev = { n: 0, sys: 0, skipped: 0, settled: 0, byKind: {}, series: [],
-      // andaza check on settled one-paid matches: did its team win? did it guess the paid team right?
-      andaza: { n: 0, c: 0, open: 0, guessN: 0, guessC: 0 } };
-    KINDS.forEach(k => { ev.byKind[k] = { c: 0, n: 0 }; });
+    const ev = {
+      n: 0, sys: 0, decisive: 0, majC: 0, sysOnDecisive: 0,
+      bySplit: {}, models: {}, buckets: BUCKETS.map(b => ({ ...b, c: 0, n: 0 })), series: [],
+    };
+    MODELS.forEach(md => { ev.models[md.id] = cnt(); });
+    let cumM = 0;
     rows.forEach(({ m, pred }) => {
-      const ins = pred.insight;
-      if (ins && pred.kind === 'solo') {
-        const rv = m.revealed && m.revealed[ins.paid];
-        if (isOpen(rv)) { ev.andaza.guessN++; if ((ins.qSame >= 0.5) === (rv === ins.team)) ev.andaza.guessC++; }
-        if (isDone(m)) {
-          const team = ins.pTeamJ >= 0.5 ? ins.team : 1 - ins.team;
-          ev.andaza.n++; if (team === m.result) ev.andaza.c++; if (ins.team === m.result) ev.andaza.open++;
-        }
-      }
       if (!isDone(m)) return;
-      ev.settled++;
-      const b = ev.byKind[pred.kind] || (ev.byKind[pred.kind] = { c: 0, n: 0 });
-      b.n++;
-      if (pred.pick === null) { ev.skipped++; return; }
       const ok = pred.pick === m.result ? 1 : 0;
-      ev.n++; ev.sys += ok; b.c += ok;
-      ev.series.push(ev.sys / ev.n);
+      ev.n++; ev.sys += ok;
+      const sp = splitOf(m.preds), bs = get(ev.bySplit, sp.key);
+      bs.n++; bs.c += ok;
+      if (sp.majTeam !== null) {
+        ev.decisive++; ev.sysOnDecisive += ok;
+        if (sp.majTeam === m.result) ev.majC++;
+      }
+      cumM += sp.majTeam === null ? 0.5 : sp.majTeam === m.result ? 1 : 0;
+      ev.series.push({ s: ev.sys / ev.n, m: cumM / ev.n });
+      MODELS.forEach(md => {
+        const p = pred.probs[md.id], mc = ev.models[md.id];
+        mc.n++;
+        mc.c += Math.abs(p - 0.5) < 1e-9 ? 0.5 : ((p > 0.5 ? 0 : 1) === m.result ? 1 : 0);
+      });
+      const b = ev.buckets.find(x => x.lab === pred.verdict);
+      b.n++; b.c += ok;
     });
     return ev;
   }
 
-  const api = { KINDS, CHOSEN, run, decide, paidInsight, predictWith, evaluate, fit, splitOf, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, cmpAcc };
+  const api = { MODELS, BUCKETS, run, predictWith, evaluate, roleOf, splitOf, splitSort, fit,
+                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);
