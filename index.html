@@ -89,19 +89,13 @@
   .pname input:hover { border-color: var(--line); }
   .pname input:focus { border: 1px solid var(--ec); box-shadow: none; background: var(--panel); }
   .pname .small { padding-left: 7px; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } /* row 1: the two teams · row 2: Paid / Nahi diya */
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } /* row 1: the two teams · row 2: Nahi diya */
+  .seg button.nonebtn { grid-column: span 2; }
   .seg button.nonebtn { padding: 10px 10px; color: var(--mut); }
   .seg button.nonebtn.on { background: var(--panel3); border-color: var(--mut); color: var(--text); }
   .picker.is-none .avatar { filter: grayscale(1); opacity: .5; }
   .seg button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 10px 8px; font-weight: 600; }
   .seg button.on { background: var(--ec); border-color: var(--ec); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
-  .seg button.paidbtn { padding: 10px 12px; color: var(--warn); }
-  .seg button.paidbtn.on { background: var(--warn); border-color: var(--warn); color: #1a1200; }
-  .picker.is-paid .avatar { filter: grayscale(.7); opacity: .7; }
-  .rev { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
-  .rev .small { color: var(--warn); font-weight: 600; margin-bottom: 6px; }
-  .rev .seg { grid-template-columns: 1fr 1fr; }
-  .rev .seg button.on { background: var(--warn); border-color: var(--warn); color: #1a1200; }
 
   .reco { border-radius: 12px; padding: 16px; margin-bottom: 16px; background: var(--panel2); border: 1px dashed var(--line); }
   .reco.live { border: 1px solid rgba(79,140,255,.45); background: linear-gradient(135deg, rgba(79,140,255,.14), rgba(123,92,255,.10)); }
@@ -121,7 +115,6 @@
   .chip { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--panel3); font-size: 12px; font-weight: 600; }
   .chip.ok { background: rgba(47,191,113,.16); color: #6fe0a3; }
   .chip.no { background: rgba(239,83,80,.16); color: #ff8f8c; }
-  .chip.paid { background: rgba(245,165,36,.14); color: var(--warn); }
   tr.abd > td:not(:nth-last-child(-n+3)) { opacity: .45; }
   button.link.abdbtn { color: var(--warn); }
   tr.det > td { white-space: normal; background: var(--panel2) !important; }
@@ -276,7 +269,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v40.1 · Multi Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v40.4 · Multi Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -323,7 +316,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v40.1 · Multi Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v40.4 · Multi Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -382,8 +375,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=40.1"></script>
-<script src="firebase-config.js?v=40.1"></script>
+<script src="engine.js?v=40.4"></script>
+<script src="firebase-config.js?v=40.4"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -488,7 +481,9 @@ const flipSys = s => ({ ...s, pick: 1 - s.pick, p: 1 - s.p,
 function toRow(d, order) {
   const { picks, rev } = docPicks(d);
   return { ...baseFields(d), sys: readSys(d.sys),
-    preds: order.map(id => (id in picks ? picks[id] : -1)), revealed: order.map(id => (id in rev ? rev[id] : null)) };
+    // there is no "paid" any more: an expert either gave a team or gave nothing. A paid pick stored by an older
+    // version is read as "gave nothing" (-1), and its later-revealed team is not used.
+    preds: order.map(id => (id in picks && picks[id] !== null ? picks[id] : -1)), revealed: order.map(() => null) };
 }
 // positional row → stored match (only for experts that exist now)
 function toDoc(m, order, seq) {
@@ -515,6 +510,10 @@ const expertsForSave = () => { const N = names(); return state.experts.map((e, i
 const emptyForm = () => ({ ids: ids(), preds: blank(null), revealed: blank(null), editId: null, base: null });
 let form = emptyForm();
 const openDetails = new Set();
+// the matches table shows the newest rows only (a big table makes every refresh slow); everything else still
+// uses every match. "Purane matches dikhao" shows more.
+const TABLE_STEP = 100;
+let tableLimit = TABLE_STEP;
 const UNLOCK_MS = 5 * 60 * 1000;
 let unlockedUntil = 0;
 const unlockedRows = new Set(); // settled matches whose winner dropdown is temporarily unlocked
@@ -560,10 +559,9 @@ let user = null, unsubs = [], gotExperts = false, gotMatches = false, booted = f
 const userDoc = () => doc(db, 'users', user.uid);
 const matchDoc = id => doc(db, 'users', user.uid, 'matches', id);
 const matchesCol = () => collection(db, 'users', user.uid, 'matches');
-// form keeps 'P' for paid and 'X' for not-tracked (null there means "not chosen yet");
-// stored/engine form uses null for paid and -1 for not-tracked
-const toEngine = preds => preds.map(p => (p === 'P' ? null : p === 'X' ? -1 : p));
-const toForm = preds => preds.map(p => (p === null ? 'P' : p === -1 ? 'X' : p));
+// form keeps 'X' for "Nahi diya" (null there means "not chosen yet"); stored/engine form uses -1 for it
+const toEngine = preds => preds.map(p => (p === 'X' ? -1 : p));
+const toForm = preds => preds.map(p => (E.isOpen(p) ? p : 'X'));
 const formPredsForSave = () => toEngine(form.preds);
 const formReady = () => form.preds.every(p => p !== null);
 const saveExperts = () => write(setDoc(userDoc(), { experts: expertsForSave(), gone: gone.slice() }, { merge: true }));
@@ -645,15 +643,23 @@ function startSync() {
 }
 function stopSync() {
   clearTimeout(loadTimer);
-  unlockedUntil = 0; unlockedRows.clear(); lockTried.clear();
+  unlockedUntil = 0; unlockedRows.clear(); lockTried.clear(); tableLimit = TABLE_STEP;
   unsubs.forEach(u => u()); unsubs = [];
   state = { experts: defaultExperts(), matches: [] };
   rawMatches = []; serverExperts = null; gone = [];
   booted = false;
 }
 
+// Server updates often arrive in bursts (load, several locks saved at once): they are merged and the page is
+// rebuilt once, on the next tick, with the newest data.
+let changeQueued = false;
 function dataChanged() {
-  if (!gotExperts || !gotMatches) return;
+  if (changeQueued) return;
+  changeQueued = true;
+  setTimeout(() => { changeQueued = false; applyDataChange(); }, 0);
+}
+function applyDataChange() {
+  if (!gotExperts || !gotMatches || !user) return;
   const typingName = document.activeElement && document.activeElement.matches('input[data-name]');
   const first = !booted;
   booted = true; // must be set before rendering, or the table keeps showing "loading"
@@ -825,7 +831,7 @@ onAuthStateChanged(auth, u => {
     user = null;
     stopSync();
     openDetails.clear();
-    if (R) resetForm(); else form = emptyForm();
+    if (R) { resetForm(); renderAll(); } else form = emptyForm(); // nothing of the account stays in the page
     document.body.classList.add('locked');
     $('#lockSub').textContent = 'Login karo — data server pe safe hai';
     $('#loginForm').hidden = false;
@@ -840,7 +846,7 @@ function renderPickers() {
   const [a, b] = teamNames();
   // buttons carry the expert id (not the position), so a list change can never send a click to the wrong expert
   $('#pickers').innerHTML = state.experts.map((ex, i) => [ex.name, i, esc(ex.id)]).map(([e, i, id]) => `
-    <div class="picker ${form.preds[i] === 'P' ? 'is-paid' : form.preds[i] === 'X' ? 'is-none' : ''}" style="${ec(i)}" data-pid="${id}">
+    <div class="picker ${form.preds[i] === 'X' ? 'is-none' : ''}" style="${ec(i)}" data-pid="${id}">
       <div class="phead">
         <div class="avatar" data-av="${id}">${esc(initial(e || defaultName(i)))}</div>
         <div class="pname">
@@ -851,17 +857,8 @@ function renderPickers() {
       <div class="seg">
         <button data-i="${id}" data-v="0" class="${form.preds[i] === 0 ? 'on' : ''}" title="${esc(a)}">${esc(a)}</button>
         <button data-i="${id}" data-v="1" class="${form.preds[i] === 1 ? 'on' : ''}" title="${esc(b)}">${esc(b)}</button>
-        <button data-i="${id}" data-v="P" class="paidbtn ${form.preds[i] === 'P' ? 'on' : ''}">💰 Paid</button>
         <button data-i="${id}" data-v="X" class="nonebtn ${form.preds[i] === 'X' ? 'on' : ''}" title="Is expert ne is match me prediction nahi di">🚫 Nahi diya</button>
       </div>
-      ${form.editId && form.preds[i] === 'P' ? `
-      <div class="rev">
-        <div class="small">Match ke baad pata chala?</div>
-        <div class="seg">
-          <button data-r="${id}" data-v="0" class="${form.revealed[i] === 0 ? 'on' : ''}">${esc(a)}</button>
-          <button data-r="${id}" data-v="1" class="${form.revealed[i] === 1 ? 'on' : ''}">${esc(b)}</button>
-        </div>
-      </div>` : ''}
     </div>`).join('');
   renderPreview();
 }
@@ -915,26 +912,39 @@ function renderPreview() {
     <ul class="ins">${(pr.insights || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
 
-// Market load: what share of the open experts is on each team (paid experts are not counted)
+// Market load: what share of the experts who gave a prediction is on each team
 function loadHtml(P, tn) {
   const sp = E.splitOf(P), p0 = sp.k ? sp.v0 / sp.k : 0.5;
-  return `<div class="wy-h" style="margin-bottom:4px"><span>📊 Load</span><span class="mut">${sp.key}${sp.paid ? ` · 💰 ${sp.paid}` : ''}</span></div>
+  return `<div class="wy-h" style="margin-bottom:4px"><span>📊 Load</span><span class="mut">${sp.key}</span></div>
     <div class="wy-split" style="margin:4px 0"><i style="width:${(p0 * 100).toFixed(1)}%;background:var(--t0)"></i><i style="width:${((1 - p0) * 100).toFixed(1)}%;background:var(--t1)"></i></div>
     <div class="wy-leg"><b style="color:var(--t0)">${esc(tn[0])} ${Math.round(p0 * 100)}% <span class="mut">(${sp.v0})</span></b><b style="color:var(--t1)">${esc(tn[1])} ${Math.round((1 - p0) * 100)}% <span class="mut">(${sp.v1})</span></b></div>`;
 }
 
 // While editing with the expert calls unchanged, saving keeps the pick the match already has (see submitForm),
 // so the preview shows exactly that pick instead of a fresh one.
+// Does an edit keep the match's lock? Yes when no expert's call changed. For a SETTLED match, also when the only
+// change is a pick added for an expert who was not tracked in it (an expert added later, back-filled): the
+// system never saw that pick when it decided, so the decision that was shown stays the one that counts.
+function keepsLock(cur, preds, swapped) {
+  const base = swapped ? cur.preds.map(p => (E.isOpen(p) ? 1 - p : p)) : cur.preds;
+  return base.length === preds.length && base.every((p, i) => p === preds[i] || (cur.result !== null && p === -1));
+}
+
 function keptPrediction() {
   if (!form.editId) return null;
   const cur = state.matches.find(x => x.id === form.editId);
   if (!cur) return null;
   const swapped = E.norm($('#t1').value) === E.norm(cur.t2) && E.norm($('#t2').value) === E.norm(cur.t1);
-  const flip = p => (E.isOpen(p) ? 1 - p : p);
-  if (JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) !== JSON.stringify(formPredsForSave())) return null;
+  if (!keepsLock(cur, formPredsForSave(), swapped)) return null;
   if (cur.sys) return swapped ? flipSys(cur.sys) : cur.sys;
   if (cur.result === null) return null; // a pending match without a lock gets one on save
-  // a settled match from before pick-locking: scored fairly from the days before its (edited) date
+  // a settled match from before pick-locking, back-filled with a later expert: saving freezes the pick it showed
+  const flip = p => (E.isOpen(p) ? 1 - p : p);
+  if (JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) !== JSON.stringify(formPredsForSave())) {
+    const row = R.rows.find(r => r.m.id === cur.id);
+    if (row && E.isOpen(row.pred.pick)) { const s = makeSys(row.pred); return swapped ? flipSys(s) : s; }
+  }
+  // otherwise it keeps being scored fairly from the days before its (edited) date
   const date = $('#date').value || today(), N = names(), m = { ...cur, t1: $('#t1').value.trim(), t2: $('#t2').value.trim(), preds: formPredsForSave() };
   return E.predictWith(E.run(state.matches.filter(x => x.date < date), N), m, N);
 }
@@ -982,16 +992,11 @@ function freezeContext(m) {
   return E.run(state.matches.filter(before), names());
 }
 
-// Paid experts of a match whose team is not filled in yet ("match ke baad pata chala"). A winner cannot be
-// saved while this list is not empty, so every paid pick ends up counted in that expert's record.
-const missingReveals = m => m.preds.map((p, i) => i).filter(i => E.isPaid(m.preds[i]) && !(m.revealed && E.isOpen(m.revealed[i])));
-const revealMsg = miss => `Final winner se pehle ${miss.map(i => names()[i]).join(', ')} ki team daalo (match ke baad pata chali).\n\nEdit form khul raha hai: "Match ke baad pata chala?" me team chuno, Save karo, fir winner select karo.`;
-
 async function submitForm() {
   const t1 = $('#t1').value.trim(), t2 = $('#t2').value.trim();
   if (!t1 || !t2) return alert('Dono team ka naam daalo.');
   if (E.norm(t1) === E.norm(t2)) return alert('Dono team same nahi ho sakti.');
-  if (!formReady()) return alert('Sabhi experts ke liye team ya 💰 Paid select karo.');
+  if (!formReady()) return alert('Sabhi experts ke liye team ya 🚫 Nahi diya select karo.');
   const preds = formPredsForSave();
   if (!preds.some(E.isOpen)) return alert('Kam se kam 1 expert ki prediction open honi chahiye.');
   const data = { t1, t2, date: $('#date').value || today(), note: $('#note').value.trim(),
@@ -1005,19 +1010,24 @@ async function submitForm() {
     const cur = state.matches.find(x => x.id === old.id); // re-read: data can change while the password box is open
     if (!cur) { alert('Ye match server se delete ho chuka hai, edit save nahi hua.'); return resetForm(); }
     m = E.mergeEdit(cur, data);
-    if (E.isDone(m) && missingReveals(m).length)
-      return alert(`Ye match settled hai: ${missingReveals(m).map(i => names()[i]).join(', ')} ki team ("Match ke baad pata chala?") daalna zaroori hai.`);
     const swapped = E.norm(t1) === E.norm(cur.t2) && E.norm(t2) === E.norm(cur.t1);
-    const flip = p => (E.isOpen(p) ? 1 - p : p);
-    const sameCall = JSON.stringify(swapped ? cur.preds.map(flip) : cur.preds) === JSON.stringify(data.preds);
-    // same expert calls (only names / date / note / revealed changed) → keep the pick that was shown;
+    const sameCall = keepsLock(cur, data.preds, swapped);
+    // same expert calls (only names / date / note / revealed changed, or a settled match back-filled with the
+    // picks of an expert added later) → keep the pick that was shown;
     // a settled match from before pick-locking keeps being scored the fair way (no new lock);
     // corrected calls → lock again, from what was known before this match only
+    const exactSame = JSON.stringify(swapped ? cur.preds.map(p => (E.isOpen(p) ? 1 - p : p)) : cur.preds) === JSON.stringify(data.preds);
+    const shown = !cur.sys && cur.result !== null && !exactSame ? (R.rows.find(r => r.m.id === cur.id) || {}).pred : null;
     if (sameCall && cur.sys) m.sys = swapped ? flipSys(cur.sys) : cur.sys;
+    // an old unlocked settled match back-filled with a later expert: freeze the pick it showed until now,
+    // so the new expert's pick never rewrites its WIN / LOSS
+    else if (sameCall && shown && E.isOpen(shown.pick)) { const s = makeSys(shown); m.sys = swapped ? flipSys(s) : s; }
     else if (sameCall && cur.result !== null) m.sys = null;
     else m.sys = makeSys(E.predictWith(freezeContext(m), m, names()));
   } else {
-    m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), seq: Date.now(), result: null, ...data };
+    // entry order: always after every stored match, even if this device's clock is behind another device's
+    const seq = Math.max(Date.now(), ...state.matches.map(x => (typeof x.seq === 'number' ? x.seq + 1 : 0)));
+    m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), seq, result: null, ...data };
     m.sys = makeSys(E.predictWith(freezeContext({ ...m, id: '￿', seq: NEW_SEQ }), m, names())); // exactly what the preview box showed
   }
   write(setDoc(matchDoc(m.id), toDoc(m, ids())));
@@ -1040,10 +1050,13 @@ function editMatch(id) {
 /* ---------- render ---------- */
 // keepPickers: re-render everything except the expert cards (so typing a name doesn't lose focus)
 function renderAll(keepPickers) {
-  R = E.run(state.matches, names());
+  // Settled matches from before picks were locked: we cannot know which same-day results were already in when
+  // the user decided, so they are scored the safe way, from matches of EARLIER days only (computed in the same pass)
+  const fairIds = new Set(state.matches.filter(m => !m.sys && m.result !== null && m.preds.some(E.isOpen)).map(m => m.id));
+  R = E.run(state.matches, names(), undefined, fairIds);
   // the engine re-predicts every match from history (that is how it learns); what is shown and scored
   // is the pick that was locked when the match was entered
-  const fair = fairHistory();
+  const fair = new Map([...R.fair].map(([id, p]) => [id, { ...p, fair: true }]));
   R.rows = R.rows.map(r => {
     const s = r.m.sys;
     if (!s) return fair.has(r.m.id) ? { m: r.m, pred: fair.get(r.m.id) } : r;
@@ -1056,26 +1069,6 @@ function renderAll(keepPickers) {
   renderExperts(); renderRoleBest(); renderSplit(); renderSides(); renderSituations(); renderPatterns(); renderBuckets(); renderModels(); renderChart();
   const teams = [...new Set(state.matches.flatMap(m => [m.t1, m.t2]))].sort();
   $('#teamList').innerHTML = teams.map(t => `<option value="${esc(t)}">`).join('');
-}
-
-// Settled matches from before picks were locked: we cannot know which same-day results were already in
-// when the user decided, so score them the safe way, using only matches of EARLIER days.
-let fairCache = { src: null, key: '', map: new Map() };
-function fairHistory() {
-  const key = names().join('|');
-  if (fairCache.src === state.matches && fairCache.key === key) return fairCache.map;
-  const map = new Map(), N = names(), byDate = new Map();
-  state.matches.forEach(m => {
-    if (m.sys || m.result === null || !m.preds.some(E.isOpen)) return;
-    if (!byDate.has(m.date)) byDate.set(m.date, []);
-    byDate.get(m.date).push(m);
-  });
-  byDate.forEach((list, d) => {
-    const ctx = E.run(state.matches.filter(x => x.date < d), N);
-    list.forEach(m => map.set(m.id, { ...E.predictWith(ctx, m, N), fair: true }));
-  });
-  fairCache = { src: state.matches, key, map };
-  return map;
 }
 
 function renderKpis() {
@@ -1121,7 +1114,8 @@ function renderTable() {
   const vis = allIdx();
   let h = `<thead><tr><th>#</th><th>Date</th><th>Match</th>${vis.map(i => `<th style="${ec(i)}"><span class="dot"></span>${esc(N[i])}</th>`).join('')}
     <th>Load</th><th>System Pick</th><th>Final Winner</th><th>Status</th><th></th></tr></thead><tbody>`;
-  for (let idx = R.rows.length - 1; idx >= 0; idx--) {
+  const firstShown = Math.max(0, R.rows.length - tableLimit);
+  for (let idx = R.rows.length - 1; idx >= firstShown; idx--) {
     const { m, pred } = R.rows[idx], done = E.isDone(m), tn = [m.t1, m.t2];
     const sp = E.splitOf(m.preds);
     const mark = done ? (pred.pick === m.result ? '<span class="status ok">✔ WIN</span>' : '<span class="status no">✘ LOSS</span>')
@@ -1131,14 +1125,11 @@ function renderTable() {
       <td class="mut" data-label="#${idx + 1} · Date">${esc(m.date || '')}</td>
       <td class="match wide nolabel"><span><b>${esc(m.t1)}</b> <span class="mut">vs</span> <b>${esc(m.t2)}</b></span>${m.note ? `<div class="mut small">${esc(m.note)}</div>` : ''}</td>
       ${vis.map(i => {
-        const p = m.preds[i], rv = m.revealed && m.revealed[i];
-        const cell = p === -1 ? '<span class="mut">—</span>'
-          : p !== null ? `<span class="chip ${done ? (p === m.result ? 'ok' : 'no') : ''}">${esc(tn[p])}</span>`
-          : rv === 0 || rv === 1 ? `<span class="chip paid">💰</span> <span class="chip ${done ? (rv === m.result ? 'ok' : 'no') : ''}">${esc(tn[rv])}</span>`
-          : '<span class="chip paid">💰 Paid</span>';
+        const p = m.preds[i];
+        const cell = E.isOpen(p) ? `<span class="chip ${done ? (p === m.result ? 'ok' : 'no') : ''}">${esc(tn[p])}</span>` : '<span class="mut">—</span>';
         return `<td data-label="${esc(N[i])}"><span>${cell}</span></td>`;
       }).join('')}
-      <td data-label="Load"><span>${sp.majTeam !== null ? `<b>${esc(tn[sp.majTeam])} ${Math.round(Math.max(sp.v0, sp.v1) / sp.k * 100)}%</b>` : '<b>50-50</b>'} <span class="mut small">${sp.key}</span>${sp.paid ? ` <span class="small" style="color:var(--warn)">· ${sp.paid} paid</span>` : ''}</span></td>
+      <td data-label="Load"><span>${sp.majTeam !== null ? `<b>${esc(tn[sp.majTeam])} ${Math.round(Math.max(sp.v0, sp.v1) / sp.k * 100)}%</b>` : '<b>50-50</b>'} <span class="mut small">${sp.key}</span></span></td>
       <td data-label="System Pick" class="wide"><span><b>${esc(tn[pred.pick])}</b> <span class="mut small">${pct(pred.conf)}</span> <span class="pill ${pred.verdict}">${pred.verdict}</span></span></td>
       <td data-label="Final Winner">${m.result !== null && !unlockedRows.has(m.id)
         ? `<span><span class="locked ${m.result === 'NR' ? 'nr' : ''}">🔒 ${m.result === 'NR' ? '🚫 Abandoned' : esc(tn[m.result])}</span>
@@ -1154,6 +1145,8 @@ function renderTable() {
     </tr>
     <tr class="det" data-det="${esc(m.id)}" ${openDetails.has(m.id) ? '' : 'hidden'}><td colspan="${9 + vis.length}">${detailsHtml(pred, m, openDetails.has(m.id))}</td></tr>`;
   }
+  if (firstShown > 0) h += `<tr class="more"><td colspan="${9 + vis.length}" style="text-align:center;padding:14px">
+    <button class="ghost" data-act="more" data-id="">⬇ Purane matches dikhao (${Math.min(TABLE_STEP, firstShown)} aur · kul ${firstShown} chhupe hain)</button></td></tr>`;
   $('#tbl').innerHTML = h + '</tbody>';
 }
 
@@ -1211,14 +1204,9 @@ function detailsHtml(pred, m, full) {
       ${recBar(e.c, e.n, TC[p])}
       <span class="wy-num">${e.n ? pc0(e.c / e.n) : '—'} <span class="mut">${e.c}/${e.n}</span>${done ? (p === m.result ? ' <span class="ok">✔</span>' : ' <span class="no">✘</span>') : ''}</span></div>`;
   };
-  const paid = P.map((_, i) => i).filter(i => E.isPaid(P[i]));
-  const paidHtml = paid.length ? `<div class="wy-paid">${paid.map(i => {
-    const rv = m.revealed && m.revealed[i];
-    return `<span class="wy-chip">💰 ${miniAv(i, N)}${esc(N[i])}${rv === 0 || rv === 1 ? ` <i class="wy-dot" style="background:${TC[rv]}"></i>` : ''}</span>`;
-  }).join('')}</div>` : '';
   const exp = `<div class="wy-sec">
     <div class="wy-h"><span>🏅 Experts</span><span class="wy-top">Top ${top.length} <b style="color:var(--t0)">${v[0]}</b>${stack(v[0], v[1], 'var(--t0)', 'var(--t1)')}<b style="color:var(--t1)">${v[1]}</b></span></div>
-    ${open.map(row).join('')}${paidHtml}
+    ${open.map(row).join('')}
   </div>`;
 
   // 3. split memory: in past matches with this same split, how each expert did on the side they are on now
@@ -1285,13 +1273,12 @@ function detailsHtml(pred, m, full) {
 function renderExperts() {
   const S = R.S, N = names();
   const cf = r => (r ? frac(r.c, r.n) : '<span class="mut">—</span>');
-  let h = '<table><thead><tr><th>Expert</th><th>Overall</th><th>Last 10</th><th>Streak</th><th>Majority me</th><th>Minority me</th><th>Tie (2-2 / 1-1)</th><th>Akela open</th><th>Paid</th></tr></thead><tbody>';
+  let h = '<table><thead><tr><th>Expert</th><th>Overall</th><th>Last 10</th><th>Streak</th><th>Majority me</th><th>Minority me</th><th>Tie (2-2 / 1-1)</th><th>Akela open</th></tr></thead><tbody>';
   S.ex.forEach((e, i) => {
     const l10 = e.hist.slice(-10), l10c = l10.reduce((a, b) => a + b, 0);
     const st = e.streak > 0 ? `<span class="ok">🔥 ${e.streak}W</span>` : e.streak < 0 ? `<span class="no">${-e.streak}L</span>` : '—';
     h += `<tr><td style="${ec(i)}"><span class="dot"></span><b>${esc(N[i])}</b></td><td>${frac(e.c, e.n)}</td><td>${frac(l10c, l10.length)}</td><td>${st}</td>
-      <td>${cf(e.cat.maj)}</td><td>${cf(e.cat.min)}</td><td>${cf(e.cat.tie)}</td><td>${cf(e.cat.solo)}</td>
-      <td>${e.paid || '—'}${e.paidRev.n ? `<div class="small">revealed: ${frac(e.paidRev.c, e.paidRev.n)}</div>` : ''}</td></tr>`;
+      <td>${cf(e.cat.maj)}</td><td>${cf(e.cat.min)}</td><td>${cf(e.cat.tie)}</td><td>${cf(e.cat.solo)}</td></tr>`;
   });
   h += '</tbody></table>';
 
@@ -1433,20 +1420,20 @@ function renderChart() {
 
 /* ---------- events ---------- */
 $('#pickers').addEventListener('click', e => {
-  const b = e.target.closest('button[data-i], button[data-r]');
+  const b = e.target.closest('button[data-i]');
   if (!b) return;
   syncForm();
-  const i = form.ids.indexOf(b.dataset.r !== undefined ? b.dataset.r : b.dataset.i);
+  const i = form.ids.indexOf(b.dataset.i);
   if (i < 0) return renderPickers(); // that expert was deleted meanwhile
-  if (b.dataset.r !== undefined) {
-    const v = +b.dataset.v;
-    form.revealed[i] = form.revealed[i] === v ? null : v; // click again to clear
-    return renderPickers();
-  }
-  form.preds[i] = b.dataset.v === 'P' ? 'P' : b.dataset.v === 'X' ? 'X' : +b.dataset.v; // X = gave no prediction
-
-  if (form.preds[i] !== 'P') form.revealed[i] = null;
-  renderPickers();
+  form.preds[i] = b.dataset.v === 'X' ? 'X' : +b.dataset.v; // X = gave no prediction
+  form.revealed[i] = null;
+  // update only this expert's card (re-drawing every card on each click is slow with many experts)
+  const card = b.closest('.picker'), sub = card && card.querySelector('.pname .small');
+  if (!card || !sub) return renderPickers();
+  card.querySelectorAll('.seg button[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === String(form.preds[i])));
+  card.classList.toggle('is-none', form.preds[i] === 'X');
+  sub.textContent = `Expert ${i + 1}${form.preds[i] === 'X' ? ' · is match me prediction nahi di' : ''}`;
+  renderPreview();
 });
 // renames are applied by expert id, so they always land on the right expert
 function renameExpert(id, value) {
@@ -1642,14 +1629,6 @@ $('#tbl').addEventListener('change', async e => {
     sel.value = String(m.result);
     return;
   }
-  // a winner needs every paid expert's team first (an abandoned match does not)
-  const miss = E.isOpen(result) ? missingReveals(m) : [];
-  if (miss.length) {
-    alert(revealMsg(miss));
-    sel.value = m.result === null ? '' : String(m.result);
-    editMatch(id);
-    return;
-  }
   const label = result === null ? 'Pending (result hatao)' : result === 'NR' ? 'ABANDONED' : [m.t1, m.t2][result];
   if (!confirm(`${m.t1} vs ${m.t2}\nFinal: ${label}\n\nSave karein?${result !== null ? ' Save hone ke baad ye lock ho jayega.' : ''}`)) {
     sel.value = m.result === null ? '' : String(m.result);
@@ -1668,6 +1647,9 @@ $('#tbl').addEventListener('click', async e => {
     // the top-experts list is built only when opened (it may need a history replay)
     if (openDetails.has(id) && row) tr.firstElementChild.innerHTML = detailsHtml(row.pred, row.m, true);
     tr.hidden = !openDetails.has(id);
+  } else if (act === 'more') {
+    tableLimit += TABLE_STEP;
+    renderTable();
   } else if (act === 'abd') {
     if (confirm('Ye match ABANDONED mark karna hai? Ye settle hoke lock ho jayega aur accuracy / learning me count nahi hoga.'))
       write(updateDoc(matchDoc(id), { result: 'NR' }));
@@ -1717,7 +1699,7 @@ $('#btnCsv').addEventListener('click', () => {
     'Split', 'Load', 'System Pick', 'Confidence', 'Level', 'Winner', 'System Correct'].map(q).join(',')];
   R.rows.forEach(({ m, pred }, k) => {
     const tn = [m.t1, m.t2], done = E.isDone(m);
-    const cell = i => { const p = m.preds[i]; return p === -1 ? '' : p !== null ? tn[p] : E.isOpen(m.revealed[i]) ? 'PAID → ' + tn[m.revealed[i]] : 'PAID'; };
+    const cell = i => { const p = m.preds[i]; return E.isOpen(p) ? tn[p] : ''; };
     const sp = E.splitOf(m.preds), load = sp.k ? `${tn[0]} ${Math.round(sp.v0 / sp.k * 100)}% / ${tn[1]} ${Math.round(sp.v1 / sp.k * 100)}%` : '';
     lines.push([k + 1, m.date, m.t1, m.t2, m.note || '', ...vis.map(cell), sp.key, load,
       tn[pred.pick], (pred.conf * 100).toFixed(1) + '%', pred.verdict,

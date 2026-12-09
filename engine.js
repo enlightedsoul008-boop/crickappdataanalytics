@@ -360,13 +360,28 @@
 
   // Walk-forward: every match is predicted using ONLY the matches before it,
   // so the accuracy shown for past matches is honest, not hindsight.
-  function run(matches, names, opts) {
+  // fairIds (optional): matches to ALSO predict "fairly", i.e. from the matches of EARLIER DAYS only. They are
+  // predicted the moment the walk reaches their date, before any match of that date is learned from, which is
+  // exactly run(matches dated before d) + predictWith, but in a single pass. Matches must be in date order.
+  function run(matches, names, opts, fairIds) {
     cfg = opts ? { ...DEFAULTS, ...opts } : DEFAULTS;
     const n = names.length, S = newStats(n), lw = {};
     let cal = 1;
     MODELS.forEach(md => { lw[md.id] = 0; });
-    const rows = [];
+    const rows = [], fair = new Map(), byDate = new Map();
+    if (fairIds) matches.forEach(raw => { if (fairIds.has(raw.id)) { if (!byDate.has(raw.date)) byDate.set(raw.date, []); byDate.get(raw.date).push(raw); } });
+    let day;
     for (const raw of matches) {
+      if (fairIds && raw.date !== day) {
+        day = raw.date;
+        (byDate.get(day) || []).forEach(f => {
+          const fm = fit(f, n);
+          if (!fm.preds.some(isOpen)) return;
+          const probs = modelProbs(S, fm), w = weightsFrom(lw), pred = finalize(mix(probs, w), cal, probs, w, fm, S);
+          pred.insights = insights(S, fm, names, pred.pick);
+          fair.set(f.id, pred);
+        });
+      }
       const m = fit(raw, n);
       if (!m.preds.some(isOpen)) continue; // nothing to predict from
       const probs = modelProbs(S, m), w = weightsFrom(lw);
@@ -385,7 +400,7 @@
         update(S, m);
       }
     }
-    return { rows, S, w: weightsFrom(lw), cal, size: n, cfg };
+    return { rows, S, w: weightsFrom(lw), cal, size: n, cfg, fair };
   }
 
   function predictWith(R, raw, names) {
