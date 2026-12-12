@@ -168,6 +168,7 @@
   .GOOD { background: rgba(79,140,255,.16); color: var(--acc); }
   .LEAN { background: rgba(245,165,36,.16); color: var(--warn); }
   .RISKY { background: rgba(239,83,80,.16); color: var(--bad); }
+  .pill.sniper { background: linear-gradient(135deg, rgba(239,83,80,.25), rgba(245,165,36,.25)); color: #ffb4a8; border: 1px solid rgba(239,83,80,.5); }
   .status { font-weight: 700; font-size: 12px; }
   .bar { height: 6px; background: var(--panel3); border-radius: 3px; min-width: 80px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--acc2)); border-radius: 3px; }
@@ -269,7 +270,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v41 · Multi Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42 · Multi Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -316,7 +317,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v41 · Multi Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42 · Multi Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -375,8 +376,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=41"></script>
-<script src="firebase-config.js?v=41"></script>
+<script src="engine.js?v=42"></script>
+<script src="firebase-config.js?v=42"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -471,11 +472,13 @@ function readSys(s) {
     at: typeof s.at === 'number' ? s.at : 0,
     // ⭐ the star expert shown when the match was locked (older locks have none)
     star: s.star && typeof s.star.id === 'string' && s.star.id && E.isOpen(s.star.pick) ? { id: s.star.id, pick: s.star.pick } : null,
+    // 🎯 whether the match was a sniper pick when it was locked (older locks: unknown → worked out from the lock)
+    sniper: typeof s.sniper === 'boolean' ? s.sniper : null,
   };
 }
 const makeSys = pr => ({ pick: pr.pick, p: pr.p, conf: pr.conf, verdict: pr.verdict, probs: { ...pr.probs }, w: { ...pr.w },
   insights: pr.insights.slice(0, 20), at: Date.now(),
-  star: pr.star && ids()[pr.star.i] ? { id: ids()[pr.star.i], pick: pr.star.pick } : null });
+  star: pr.star && ids()[pr.star.i] ? { id: ids()[pr.star.i], pick: pr.star.pick } : null, sniper: pr.sniper === true });
 // team 1 / team 2 swapped in an edit → the locked pick (and the star's pick) follow their team
 const flipSys = s => ({ ...s, pick: 1 - s.pick, p: 1 - s.p,
   probs: s.probs && Object.fromEntries(Object.entries(s.probs).map(([k, v]) => [k, 1 - v])),
@@ -913,6 +916,7 @@ function renderPreview() {
     <div class="meter"><i style="width:${(pr.conf * 100).toFixed(1)}%"></i></div>
     <div class="small"><b>${pct(pr.conf)}</b> confidence ${verdictNote(pr.verdict)}</div>
     ${starLine(pr, tn)}
+    ${sniperLine(pr, m)}
     <div style="margin-top:12px;max-width:520px">${loadHtml(m.preds, tn)}</div>
     <ul class="ins">${(pr.insights || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
@@ -920,6 +924,18 @@ function renderPreview() {
 // ⭐ Star expert: the one expert with the best record for THIS match's situation (see engine expertChance).
 // Shown with the stars' real track record, not with his score as a "chance".
 const starTrack = () => (EV && EV.star && EV.star.n ? ` <span class="mut">· star ab tak ${EV.star.c}/${EV.star.n} sahi (${pct(EV.star.c / EV.star.n)})</span>` : '');
+// 🎯 Sniper line in the preview: either "SNIPER pick" or the first condition that is missing
+function sniperLine(pr, m) {
+  const open = m.preds.filter(E.isOpen).length;
+  const starPick = pr.star ? pr.star.pick : null;
+  const track = EV && EV.sniper && EV.sniper.n ? ` <span class="mut">· sniper ab tak ${EV.sniper.c}/${EV.sniper.n} sahi (${pct(EV.sniper.c / EV.sniper.n)})</span>` : '';
+  if (pr.sniper) return `<div class="small" style="margin-top:6px"><span class="pill sniper">🎯 SNIPER PICK</span>${track}</div>`;
+  const w = E.sniperWhyNot(pr.conf, pr.pick, starPick, open);
+  const why = !w ? '' : w.code === 'open' ? `sirf ${w.open} experts open (kam se kam ${E.SNIPER.open} chahiye)`
+    : w.code === 'conf' ? `confidence ${pct(w.conf)} (kam se kam ${Math.round(E.SNIPER.conf * 100)}% chahiye)` : 'star system ke ulta hai';
+  return `<div class="small mut" style="margin-top:6px">🎯 Sniper nahi: ${why}${track}</div>`;
+}
+
 function starLine(pr, tn) {
   const st = pr.star, N = names(), i = st ? (typeof st.i === 'number' ? st.i : ids().indexOf(st.id)) : -1; // a kept lock stores the id
   if (!st || !N[i]) return '';
@@ -1083,7 +1099,9 @@ function renderAll(keepPickers) {
     // the star shown at lock time counts; locks from before the star feature use the walk-forward one
     const si = s.star ? ids().indexOf(s.star.id) : -1;
     const star = si >= 0 ? { i: si, pick: s.star.pick, locked: true } : r.pred.star;
-    return { m: r.m, pred: { ...r.pred, pick: s.pick, p: s.p, conf: s.conf, verdict: s.verdict, star,
+    // sniper as locked; a lock from before the sniper feature: worked out from the locked pick, confidence and star
+    const sniper = typeof s.sniper === 'boolean' ? s.sniper : E.isSniper(s.conf, s.pick, star ? star.pick : null, r.m.preds.filter(E.isOpen).length);
+    return { m: r.m, pred: { ...r.pred, pick: s.pick, p: s.p, conf: s.conf, verdict: s.verdict, star, sniper,
       probs: s.probs || r.pred.probs, w: s.w || r.pred.w, insights: s.insights.length ? s.insights : r.pred.insights, locked: s.at || true } };
   });
   EV = E.evaluate(R.rows);
@@ -1116,6 +1134,7 @@ function renderKpis() {
     k(best >= 0 ? `var(--e${best % 10})` : 'var(--mut)', '🏆', 'Best Expert', best >= 0 ? esc(N[best]) : '—', best >= 0 ? `${pct(S.ex[best].c / S.ex[best].n)} (${S.ex[best].c}/${S.ex[best].n})` : '—') +
     k('var(--good)', '🎯', 'High-Confidence Accuracy', pct(hiC / hiN), `STRONG + GOOD picks: ${hiC}/${hiN}`) +
     k('var(--warn)', '⭐', 'Star Expert Accuracy', pct(EV.star.c / EV.star.n), EV.star.n ? `${EV.star.c}/${EV.star.n} sahi · system ${pct(EV.sys / EV.n)}` : '—') +
+    k('var(--bad)', '🎯', 'Sniper Accuracy', pct(EV.sniper.c / EV.sniper.n), EV.sniper.n ? `${EV.sniper.c}/${EV.sniper.n} sahi · ${pct(EV.sniper.n / EV.n)} matches me` : 'abhi koi sniper pick nahi') +
     [['maj', '👥', 'Majority me Best'], ['min', '👤', 'Minority me Best']].map(([cat, ic, lab]) => {
       const b = bestIn(S, cat), r = b >= 0 ? S.ex[b].cat[cat] : null;
       return k(b >= 0 ? `var(--e${b % 10})` : 'var(--mut)', ic, lab, b >= 0 ? esc(N[b]) : '—', r ? `${pct(r.c / r.n)} (${r.c}/${r.n})` : '—');
@@ -1154,7 +1173,7 @@ function renderTable() {
         return `<td data-label="${esc(N[i])}"><span>${cell}</span></td>`;
       }).join('')}
       <td data-label="Load"><span>${sp.majTeam !== null ? `<b>${esc(tn[sp.majTeam])} ${Math.round(Math.max(sp.v0, sp.v1) / sp.k * 100)}%</b>` : '<b>50-50</b>'} <span class="mut small">${sp.key}</span></span></td>
-      <td data-label="System Pick" class="wide"><span><b>${esc(tn[pred.pick])}</b> <span class="mut small">${pct(pred.conf)}</span> <span class="pill ${pred.verdict}">${pred.verdict}</span></span></td>
+      <td data-label="System Pick" class="wide"><span><b>${esc(tn[pred.pick])}</b> <span class="mut small">${pct(pred.conf)}</span> <span class="pill ${pred.verdict}">${pred.verdict}</span>${pred.sniper ? ' <span class="pill sniper" title="Sniper pick">🎯 SNIPER</span>' : ''}</span></td>
       <td data-label="⭐ Star">${starCell(pred, m, N)}</td>
       <td data-label="Final Winner">${m.result !== null && !unlockedRows.has(m.id)
         ? `<span><span class="locked ${m.result === 'NR' ? 'nr' : ''}">🔒 ${m.result === 'NR' ? '🚫 Abandoned' : esc(tn[m.result])}</span>
@@ -1212,7 +1231,7 @@ function detailsHtml(pred, m, full) {
   const dec = `<div class="wy-sec">
     <div class="wy-teams">${[0, 1].map(k => `<span class="${pred.pick === k ? 'on' : ''}" style="color:${TC[k]}">${pred.pick === k ? '👉 ' : ''}${esc(tn[k])}${done && m.result === k ? ' 🏆' : ''}</span>`).join('')}</div>
     <div class="wy-split"><i style="width:${(p0 * 100).toFixed(1)}%;background:var(--t0)"></i><i style="width:${((1 - p0) * 100).toFixed(1)}%;background:var(--t1)"></i></div>
-    <div class="wy-teams"><b>${pc0(p0)}</b><span class="wy-mid"><span class="pill ${pred.verdict}">${pred.verdict}</span>${badges}</span><b>${pc0(1 - p0)}</b></div>
+    <div class="wy-teams"><b>${pc0(p0)}</b><span class="wy-mid"><span class="pill ${pred.verdict}">${pred.verdict}</span>${pred.sniper ? '<span class="pill sniper">🎯 SNIPER</span>' : ''}${badges}</span><b>${pc0(1 - p0)}</b></div>
     <div style="margin-top:12px">${loadHtml(P, tn)}</div>
   </div>`;
 
@@ -1732,13 +1751,13 @@ $('#btnCsv').addEventListener('click', () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const N = names(), vis = allIdx();
   const lines = [['#', 'Date', 'Team 1', 'Team 2', 'Note', ...vis.map(i => N[i]),
-    'Split', 'Load', 'System Pick', 'Confidence', 'Level', 'Star Expert', 'Star Pick', 'Winner', 'System Correct', 'Star Correct'].map(q).join(',')];
+    'Split', 'Load', 'System Pick', 'Confidence', 'Level', 'Sniper', 'Star Expert', 'Star Pick', 'Winner', 'System Correct', 'Star Correct'].map(q).join(',')];
   R.rows.forEach(({ m, pred }, k) => {
     const tn = [m.t1, m.t2], done = E.isDone(m);
     const cell = i => { const p = m.preds[i]; return E.isOpen(p) ? tn[p] : ''; };
     const sp = E.splitOf(m.preds), load = sp.k ? `${tn[0]} ${Math.round(sp.v0 / sp.k * 100)}% / ${tn[1]} ${Math.round(sp.v1 / sp.k * 100)}%` : '';
     lines.push([k + 1, m.date, m.t1, m.t2, m.note || '', ...vis.map(cell), sp.key, load,
-      tn[pred.pick], (pred.conf * 100).toFixed(1) + '%', pred.verdict,
+      tn[pred.pick], (pred.conf * 100).toFixed(1) + '%', pred.verdict, pred.sniper ? 'YES' : '',
       pred.star && N[pred.star.i] ? N[pred.star.i] : '', pred.star ? tn[pred.star.pick] : '',
       done ? tn[m.result] : m.result === 'NR' ? 'Abandoned' : '', done ? (pred.pick === m.result ? 'YES' : 'NO') : '',
       done && pred.star ? (pred.star.pick === m.result ? 'YES' : 'NO') : ''].map(q).join(','));

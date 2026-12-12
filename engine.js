@@ -416,24 +416,28 @@
   }
 
   // ---- ⭐ Star expert: each open expert's own chance of being right in THIS match ----
-  // His record in this exact situation (same split, same side) → backed off to his majority / minority record →
-  // backed off to his overall record; then nudged by his recent form and his record in matches of these two teams.
-  // Every record is shrunk toward the level above it, so a 1/1 never outranks a long good record.
-  // Only matches before this one are used (S is the state before the match).
+  // score = his overall record
+  //       + his OWN edge in the role he has in this match (majority / minority / tie / alone), i.e. how much better
+  //         or worse than everybody else in that same role he has been (so "the majority is usually right" does not
+  //         lift every majority expert; only a real personal edge counts)
+  //       + half of his recent-form edge (last 8 matches against his overall record)
+  // Every record is shrunk (k 4 / 12 / 16) so a few lucky matches never outrank a long good record. Only matches
+  // before this one are used (S is the state before the match).
+  // Benchmarked on 4 × 10 000 synthetic 11-expert matches, sparse and dense, with and without a role effect: best
+  // or equal-best everywhere (the earlier exact-split + team version split the data too thin).
   // The score RANKS experts; as a probability it runs high for the top one (the best of many estimates), so the
   // page shows the star's real track record instead of this number as "his chance".
-  const SK = 3;
-  const shr = (c, n, prior, k = SK) => (c + prior * k) / (n + k);
+  const shr = (c, n, prior, k) => (c + prior * k) / (n + k);
   const lgt = p => Math.log(p / (1 - p)), cl95 = p => clamp(p, 0.05, 0.95);
   function expertChance(S, P, i, m) {
     const e = S.ex[i], ov = shr(e.c, e.n, 0.5, 4), ro = roleOf(P, i);
-    // the same match sits in every level, so each level trusts its own record slowly (k 6 / 8): with little
-    // data the score stays near the expert's overall record instead of jumping up
-    const c = e.cat[ro.cat] || cnt(), r = e.role[ro.key] || cnt(), sit = shr(r.c, r.n, shr(c.c, c.n, ov, 6), 6);
-    const h = e.hist.slice(-8), form = shr(h.reduce((a, b) => a + b, 0), h.length, ov, 8);
-    const ta = e.teams[norm(m.t1)] || cnt(), tb = e.teams[norm(m.t2)] || cnt(), team = shr(ta.c + tb.c, ta.n + tb.n, ov, 8);
-    const p = sig(lgt(cl95(sit)) + 0.5 * (lgt(cl95(form)) - lgt(cl95(ov))) + 0.5 * (lgt(cl95(team)) - lgt(cl95(ov))));
-    return { i, p, n: e.n, parts: { overall: ov, situation: sit, form, team, role: ro.cat, key: ro.key } };
+    let pc = 0, pn = 0;
+    S.ex.forEach(x => { const r = x.cat[ro.cat]; if (r) { pc += r.c; pn += r.n; } });
+    const pool = shr(pc, pn, 0.5, 4), c = e.cat[ro.cat] || cnt(), role = shr(c.c, c.n, pool, 12);
+    const h = e.hist.slice(-8), form = shr(h.reduce((a, b) => a + b, 0), h.length, ov, 16);
+    const roleEdge = lgt(cl95(role)) - lgt(cl95(pool)), formEdge = lgt(cl95(form)) - lgt(cl95(ov));
+    const p = sig(lgt(cl95(ov)) + roleEdge + 0.5 * formEdge);
+    return { i, p, n: e.n, parts: { overall: ov, role: ro.cat, roleRec: { c: c.c, n: c.n }, roleAll: pool, form, roleEdge, formEdge } };
   }
   function addChances(pred, S, m) {
     const P = m.preds;
@@ -441,12 +445,27 @@
       .sort((a, b) => b.p - a.p || b.n - a.n || a.i - b.i);
     const top = pred.chances[0];
     pred.star = top ? { i: top.i, pick: P[top.i], p: top.p } : null;
+    pred.sniper = isSniper(pred.conf, pred.pick, pred.star && pred.star.pick, P.filter(isOpen).length);
+  }
+
+  // 🎯 Sniper: only the surest matches. The system is confident (65%+), the ⭐ star backs the same team, and at
+  // least 6 experts gave a prediction. Benchmarked (5 × 1000 synthetic matches, 3 kinds of experts): ~69–75% right
+  // on 3–16% of matches vs 58–64% on all. A "load 80%+" rule was tested and left out: with experts who copy tips it
+  // lowered accuracy.
+  const SNIPER = { conf: 0.65, open: 6 };
+  const isSniper = (conf, pick, starPick, open) => conf >= SNIPER.conf && isOpen(pick) && starPick === pick && open >= SNIPER.open;
+  // why a match is not a sniper pick (first failed condition), for the page
+  function sniperWhyNot(conf, pick, starPick, open) {
+    if (open < SNIPER.open) return { code: 'open', open };
+    if (!(conf >= SNIPER.conf)) return { code: 'conf', conf };
+    if (starPick !== pick) return { code: 'star' };
+    return null;
   }
 
   function evaluate(rows) {
     const ev = {
       n: 0, sys: 0, decisive: 0, majC: 0, sysOnDecisive: 0,
-      bySplit: {}, models: {}, buckets: BUCKETS.map(b => ({ ...b, c: 0, n: 0 })), series: [], star: cnt(),
+      bySplit: {}, models: {}, buckets: BUCKETS.map(b => ({ ...b, c: 0, n: 0 })), series: [], star: cnt(), sniper: cnt(),
     };
     MODELS.forEach(md => { ev.models[md.id] = cnt(); });
     let cumM = 0;
@@ -470,12 +489,13 @@
       const b = ev.buckets.find(x => x.lab === pred.verdict);
       b.n++; b.c += ok;
       if (pred.star && isOpen(pred.star.pick)) { ev.star.n++; if (pred.star.pick === m.result) ev.star.c++; }
+      if (pred.sniper === true) { ev.sniper.n++; ev.sniper.c += ok; }
     });
     return ev;
   }
 
   const api = { MODELS, BUCKETS, run, predictWith, evaluate, roleOf, splitOf, splitSort, fit,
-                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf, expertChance };
+                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf, expertChance, SNIPER, isSniper, sniperWhyNot };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);
