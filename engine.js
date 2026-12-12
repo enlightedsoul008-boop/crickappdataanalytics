@@ -379,6 +379,7 @@
           if (!fm.preds.some(isOpen)) return;
           const probs = modelProbs(S, fm), w = weightsFrom(lw), pred = finalize(mix(probs, w), cal, probs, w, fm, S);
           pred.insights = insights(S, fm, names, pred.pick);
+          addChances(pred, S, fm);
           fair.set(f.id, pred);
         });
       }
@@ -387,6 +388,7 @@
       const probs = modelProbs(S, m), w = weightsFrom(lw);
       const pred = finalize(mix(probs, w), cal, probs, w, m, S);
       pred.insights = insights(S, m, names, pred.pick);
+      addChances(pred, S, m);
       rows.push({ m, pred });
       if (isDone(m)) {
         MODELS.forEach(md => {
@@ -409,13 +411,42 @@
     const probs = modelProbs(R.S, m);
     const pred = finalize(mix(probs, R.w), R.cal, probs, R.w, m, R.S);
     pred.insights = insights(R.S, m, names, pred.pick);
+    addChances(pred, R.S, m);
     return pred;
+  }
+
+  // ---- ⭐ Star expert: each open expert's own chance of being right in THIS match ----
+  // His record in this exact situation (same split, same side) → backed off to his majority / minority record →
+  // backed off to his overall record; then nudged by his recent form and his record in matches of these two teams.
+  // Every record is shrunk toward the level above it, so a 1/1 never outranks a long good record.
+  // Only matches before this one are used (S is the state before the match).
+  // The score RANKS experts; as a probability it runs high for the top one (the best of many estimates), so the
+  // page shows the star's real track record instead of this number as "his chance".
+  const SK = 3;
+  const shr = (c, n, prior, k = SK) => (c + prior * k) / (n + k);
+  const lgt = p => Math.log(p / (1 - p)), cl95 = p => clamp(p, 0.05, 0.95);
+  function expertChance(S, P, i, m) {
+    const e = S.ex[i], ov = shr(e.c, e.n, 0.5, 4), ro = roleOf(P, i);
+    // the same match sits in every level, so each level trusts its own record slowly (k 6 / 8): with little
+    // data the score stays near the expert's overall record instead of jumping up
+    const c = e.cat[ro.cat] || cnt(), r = e.role[ro.key] || cnt(), sit = shr(r.c, r.n, shr(c.c, c.n, ov, 6), 6);
+    const h = e.hist.slice(-8), form = shr(h.reduce((a, b) => a + b, 0), h.length, ov, 8);
+    const ta = e.teams[norm(m.t1)] || cnt(), tb = e.teams[norm(m.t2)] || cnt(), team = shr(ta.c + tb.c, ta.n + tb.n, ov, 8);
+    const p = sig(lgt(cl95(sit)) + 0.5 * (lgt(cl95(form)) - lgt(cl95(ov))) + 0.5 * (lgt(cl95(team)) - lgt(cl95(ov))));
+    return { i, p, n: e.n, parts: { overall: ov, situation: sit, form, team, role: ro.cat, key: ro.key } };
+  }
+  function addChances(pred, S, m) {
+    const P = m.preds;
+    pred.chances = P.map((_, i) => i).filter(i => isOpen(P[i])).map(i => expertChance(S, P, i, m))
+      .sort((a, b) => b.p - a.p || b.n - a.n || a.i - b.i);
+    const top = pred.chances[0];
+    pred.star = top ? { i: top.i, pick: P[top.i], p: top.p } : null;
   }
 
   function evaluate(rows) {
     const ev = {
       n: 0, sys: 0, decisive: 0, majC: 0, sysOnDecisive: 0,
-      bySplit: {}, models: {}, buckets: BUCKETS.map(b => ({ ...b, c: 0, n: 0 })), series: [],
+      bySplit: {}, models: {}, buckets: BUCKETS.map(b => ({ ...b, c: 0, n: 0 })), series: [], star: cnt(),
     };
     MODELS.forEach(md => { ev.models[md.id] = cnt(); });
     let cumM = 0;
@@ -438,12 +469,13 @@
       });
       const b = ev.buckets.find(x => x.lab === pred.verdict);
       b.n++; b.c += ok;
+      if (pred.star && isOpen(pred.star.pick)) { ev.star.n++; if (pred.star.pick === m.result) ev.star.c++; }
     });
     return ev;
   }
 
   const api = { MODELS, BUCKETS, run, predictWith, evaluate, roleOf, splitOf, splitSort, fit,
-                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf };
+                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf, expertChance };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);
