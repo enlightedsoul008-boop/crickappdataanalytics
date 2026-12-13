@@ -51,6 +51,9 @@
   const isDone = m => m.result === 0 || m.result === 1;
   const isOpen = p => p === 0 || p === 1;
   const isPaid = p => p === null;
+  // A stable key for expert i of match m, used only to break exact ties: the page passes each expert's permanent id
+  // in m.keys, so re-ordering the experts on screen never changes a pick or a star. Without keys: the position.
+  const keyOf = (m, i) => (m.keys && m.keys[i] !== undefined ? String(m.keys[i]) : String(i).padStart(6, '0'));
   const pc = x => Math.round(x * 100) + '%';
 
   // Pads/truncates a match to n experts; missing experts become -1 (not tracked).
@@ -280,7 +283,9 @@
       else {
         let best = -1;
         S.ex.forEach((e, i) => {
-          if (isOpen(m.preds[i]) && (best < 0 || rate(e.c, e.n) > rate(S.ex[best].c, S.ex[best].n))) best = i;
+          if (!isOpen(m.preds[i])) return;
+          const d = best < 0 ? 1 : rate(e.c, e.n) - rate(S.ex[best].c, S.ex[best].n);
+          if (d > 0 || (d === 0 && keyOf(m, i) < keyOf(m, best))) best = i;
         });
         pick = m.preds[best];
       }
@@ -442,7 +447,7 @@
   function addChances(pred, S, m) {
     const P = m.preds;
     pred.chances = P.map((_, i) => i).filter(i => isOpen(P[i])).map(i => expertChance(S, P, i, m))
-      .sort((a, b) => b.p - a.p || b.n - a.n || a.i - b.i);
+      .sort((a, b) => b.p - a.p || b.n - a.n || (keyOf(m, a.i) < keyOf(m, b.i) ? -1 : keyOf(m, a.i) > keyOf(m, b.i) ? 1 : 0));
     const top = pred.chances[0];
     pred.star = top ? { i: top.i, pick: P[top.i], p: top.p } : null;
     pred.sniper = isSniper(pred.conf, pred.pick, pred.star && pred.star.pick, P.filter(isOpen).length);

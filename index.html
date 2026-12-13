@@ -207,13 +207,16 @@
   dialog#expDlg { width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 40px); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
   dialog#expDlg::backdrop { background: rgba(0,0,0,.6); backdrop-filter: blur(3px); }
   dialog#expDlg h3 { margin: 0 0 4px; font-size: 17px; }
-  .exprow { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .exprow { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .exprow .move { display: inline-flex; gap: 4px; }
+  .exprow .move button { padding: 5px 9px; line-height: 1; }
+  .exprow .move button:disabled { opacity: .3; cursor: default; }
   .exprow .avatar { width: 30px; height: 30px; font-size: 13px; }
   .exprow input { padding: 7px 10px; }
   .exprow .stat { font-size: 12px; color: var(--mut); white-space: nowrap; }
   #expAddForm { display: flex; gap: 8px; margin-top: 14px; }
   #expDlg .btns { display: flex; justify-content: flex-end; margin-top: 14px; }
-  @media (max-width: 480px) { .exprow { grid-template-columns: auto 1fr auto; } .exprow .stat { display: none; } }
+  @media (max-width: 480px) { .exprow { grid-template-columns: auto 1fr auto auto; gap: 6px; } .exprow .stat { display: none; } }
   .lockbox .primary { width: 100%; }
   .notice { text-align: left; margin-top: 18px; padding: 14px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); font-size: 13px; }
   .notice ol { margin: 8px 0 0; padding-left: 18px; } .notice li { margin: 3px 0; }
@@ -270,7 +273,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42 · Multi Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.2 · Multi Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -317,7 +320,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42 · Multi Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.2 · Multi Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -376,8 +379,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=42"></script>
-<script src="firebase-config.js?v=42"></script>
+<script src="engine.js?v=42.2"></script>
+<script src="firebase-config.js?v=42.2"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -487,7 +490,7 @@ const flipSys = s => ({ ...s, pick: 1 - s.pick, p: 1 - s.p,
 // stored match → the positional row the engine and UI work with, in the current expert order
 function toRow(d, order) {
   const { picks, rev } = docPicks(d);
-  return { ...baseFields(d), sys: readSys(d.sys),
+  return { ...baseFields(d), sys: readSys(d.sys), keys: order, // keys: permanent expert ids (tie-breaks never depend on the display order)
     // there is no "paid" any more: an expert either gave a team or gave nothing. A paid pick stored by an older
     // version is read as "gave nothing" (-1), and its later-revealed team is not used.
     preds: order.map(id => (id in picks && picks[id] !== null ? picks[id] : -1)), revealed: order.map(() => null) };
@@ -905,7 +908,7 @@ function renderPreview() {
       <div class="no" style="margin-top:6px">Kam se kam 1 prediction open chahiye</div>`;
     return;
   }
-  const m = { t1, t2, preds: formPredsForSave() };
+  const m = { t1, t2, preds: formPredsForSave(), keys: ids() };
   const kept = keptPrediction();
   const pr = kept || E.predictWith(previewContext(), m, names());
   const tn = [t1, t2];
@@ -1036,7 +1039,7 @@ async function submitForm() {
   const preds = formPredsForSave();
   if (!preds.some(E.isOpen)) return alert('Kam se kam 1 expert ki prediction open honi chahiye.');
   const data = { t1, t2, date: $('#date').value || today(), note: $('#note').value.trim(),
-                 preds, revealed: form.revealed.slice() };
+                 preds, revealed: form.revealed.slice(), keys: ids() };
   let m;
   if (form.editId) {
     const old = state.matches.find(x => x.id === form.editId);
@@ -1312,7 +1315,7 @@ function detailsHtml(pred, m, full) {
     }).join('')}</div>`;
 
   // ⭐ every open expert's score for this match (his record in this situation, form, these teams), highest first
-  const ch = open.map(i => E.expertChance(S, P, i, m)).sort((a, b) => b.p - a.p || b.n - a.n || a.i - b.i);
+  const K = ids(), ch = open.map(i => E.expertChance(S, P, i, m)).sort((a, b) => b.p - a.p || b.n - a.n || (K[a.i] < K[b.i] ? -1 : K[a.i] > K[b.i] ? 1 : 0));
   const starI = pred.star ? pred.star.i : -1;
   const starSec = ch.length ? `<div class="wy-sec">
     <div class="wy-h"><span>⭐ Star Expert · is match ke liye score</span>${EV && EV.star && EV.star.n ? `<span>star ab tak ${EV.star.c}/${EV.star.n}</span>` : ''}</div>
@@ -1577,9 +1580,20 @@ function renderExpertList() {
       <div class="avatar">${esc(initial(N[i]))}</div>
       <input data-ename="${esc(ex.id)}" value="${esc(ex.name)}" maxlength="30">
       <span class="stat">${stat}</span>
+      <span class="move"><button type="button" data-emove="up" data-eid="${esc(ex.id)}" title="Upar karo" ${i === 0 ? 'disabled' : ''}>▲</button><button type="button" data-emove="down" data-eid="${esc(ex.id)}" title="Neeche karo" ${i === state.experts.length - 1 ? 'disabled' : ''}>▼</button></span>
       <button type="button" class="danger" data-edel="${esc(ex.id)}" title="Permanently delete">🗑 Delete</button>
     </div>`;
   }).join('');
+}
+
+// ▲ / ▼: change the order the experts are shown in (pickers, table columns, reports, CSV). Picks are stored by
+// expert id, so moving an expert never moves anybody's picks; only the display order changes.
+function moveExpert(id, dir) {
+  const list = state.experts.map(x => ({ ...x })), i = list.findIndex(x => x.id === id), j = dir === 'up' ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= list.length) return false;
+  [list[i], list[j]] = [list[j], list[i]];
+  serverExperts = list;
+  return true;
 }
 function expertsChanged() {
   rebuildState();
@@ -1607,6 +1621,13 @@ $('#expAddForm').addEventListener('submit', e => {
   saveExperts();
 });
 $('#expList').addEventListener('click', async e => {
+  const mv = e.target.closest('button[data-emove]');
+  if (mv) {
+    if (mv.disabled || !moveExpert(mv.dataset.eid, mv.dataset.emove)) return;
+    expertsChanged();
+    saveExperts();
+    return;
+  }
   const b = e.target.closest('button[data-edel]');
   if (!b) return;
   const id = b.dataset.edel, i = ids().indexOf(id);
