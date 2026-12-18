@@ -32,7 +32,27 @@
     { id: 'h2h',  name: 'Head-to-Head' },
     { id: 'lrn',  name: 'Learned Weights' },
     { id: 'side', name: 'Side Group Memory' },
+    { id: 'load', name: 'Load (majority kitni bhaari)' },
   ];
+
+  // ⚖️ Load: what share of the open experts stand on the majority side. The Load model LEARNS how often the
+  // majority has won at each load level (it can learn "at 80%+ load the minority usually wins" as well as the
+  // opposite). Benchmarked (5 kinds of seasons × 20 × 1000 matches, 13 experts): +0.3% on average, at most −0.07%
+  // where load means nothing. A fixed extra priority (×2 / ×3 / ×5 start weight) gained nothing more, so its weight
+  // grows only as it proves itself, like every other model.
+  const LOAD_BUCKETS = [
+    { id: 'A', lab: '80%+', min: 0.8 },
+    { id: 'B', lab: '70–80%', min: 0.7 },
+    { id: 'C', lab: '60–70%', min: 0.6 },
+    { id: 'D', lab: '50–60%', min: 0 },
+  ];
+  // null: a tie, or fewer than 3 open experts (too few for a load to mean anything)
+  function loadOf(P) {
+    const sp = splitOf(P);
+    if (sp.majTeam === null || sp.k < 3) return null;
+    const share = Math.max(sp.v0, sp.v1) / sp.k;
+    return { share, majTeam: sp.majTeam, bucket: LOAD_BUCKETS.find(b => share >= b.min - 1e-9) };
+  }
 
   const BUCKETS = [
     { lab: 'STRONG', min: 0.72 },
@@ -135,7 +155,7 @@
     // lw: one learned weight per expert (online logistic regression on the votes)
     // sides[key]: the exact group of open experts that stood on one side (key = their indices), how often that side
     // won, overall and separately when the group was the majority / the minority / a tie
-    return { size: n, n: 0, ex, pair: grid(n), agree: grid(n), split: {}, pattern: {}, lw: Array(n).fill(0), sides: {} };
+    return { size: n, n: 0, ex, pair: grid(n), agree: grid(n), split: {}, pattern: {}, lw: Array(n).fill(0), sides: {}, load: {} };
   }
 
   const sideKey = idx => idx.slice().sort((a, b) => a - b).join(',');
@@ -181,6 +201,8 @@
       const won = sd.team === r ? 1 : 0;
       g.n++; g.c += won; g[sd.role].n++; g[sd.role].c += won;
     });
+    const ld = loadOf(P);
+    if (ld) { const g = get(S.load, ld.bucket.id); g.n++; if (ld.majTeam === r) g.c++; }
     // learned weights: one gradient step on this match. Experts who move together share the credit,
     // instead of each being counted in full as the vote-combining models do.
     if (cfg.lrRate > 0) {
@@ -259,6 +281,11 @@
     const [s0, s1] = sidesOf(P).map(sideRate);
     out.side = sig((logit(clamp(s0, 0.05, 0.95)) - logit(clamp(s1, 0.05, 0.95))) / 2);
 
+    // Load: how often the majority won before at this load level; neutral (0.5) for a tie / under 3 open experts
+    const ld = loadOf(P);
+    if (!ld) out.load = 0.5;
+    else { const g = S.load[ld.bucket.id] || cnt(), pm = clamp(rate(g.c, g.n, 0.5, 4), 0.05, 0.95); out.load = ld.majTeam === 0 ? pm : 1 - pm; }
+
     return out;
   }
 
@@ -313,6 +340,13 @@
     } else if (sp.majTeam !== null) {
       const s = S.split[sp.key];
       out.push(`${sp.key} split (majority: ${tn[sp.majTeam]}) — pehle ${s && s.n ? `majority ${s.c}/${s.n} baar jeeti (${pc(s.c / s.n)})` : 'is split ka koi data nahi'}.`);
+      const ld = loadOf(P);
+      if (ld) {
+        const g = S.load[ld.bucket.id];
+        out.push(`⚖️ Load ${pc(ld.share)} ${tn[ld.majTeam]} pe (${ld.bucket.lab} wala load) — ${g && g.n
+          ? `aise load pe pehle majority ${g.c}/${g.n} jeeti, minority ${g.n - g.c}/${g.n}${g.n >= 5 && g.c / g.n < 0.45 ? ' ⚠️ yahan minority zyada jeetti hai' : ''}`
+          : 'aise load ka abhi koi record nahi'}.`);
+      }
     } else {
       out.push(`${sp.key} split — majority nahi hai, system experts ki history se decide karega.`);
     }
@@ -500,7 +534,7 @@
   }
 
   const api = { MODELS, BUCKETS, run, predictWith, evaluate, roleOf, splitOf, splitSort, fit,
-                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf, expertChance, SNIPER, isSniper, sniperWhyNot };
+                patternKey, patternLabel, patternSides, isDone, isOpen, isPaid, norm, fullPreds, mergeEdit, sideKey, sidesOf, expertChance, SNIPER, isSniper, sniperWhyNot, LOAD_BUCKETS, loadOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(this);

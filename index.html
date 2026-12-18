@@ -273,7 +273,7 @@
 <div class="lock">
   <div class="lockbox">
     <div class="logo">🏏</div>
-    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.2 · Multi Expert</span></h1>
+    <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.3 · Multi Expert</span></h1>
     <div class="mut small" id="lockSub">Connecting…</div>
     <form id="loginForm" autocomplete="on" hidden>
       <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@gmail.com" required></div>
@@ -320,7 +320,7 @@
     <div class="brand">
       <div class="logo">🏏</div>
       <div>
-        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.2 · Multi Expert</span></h1>
+        <h1>Cricket Expert Predictor <span class="mut small" style="font-weight:400">v42.3 · Multi Expert</span></h1>
         <div class="small"><span class="sync" id="sync">Connecting</span> <span class="mut sub" id="who"></span></div>
       </div>
     </div>
@@ -369,6 +369,7 @@
     <div class="card"><h2><span class="ic">👤</span>Expert Report</h2><div class="tw" id="expertTbl"></div></div>
     <div class="card"><h2><span class="ic">📈</span>Accuracy Over Time</h2><div id="chart"></div></div>
     <div class="card"><h2><span class="ic">🏅</span>Majority / Minority me Best</h2><div class="tw" id="roleBestTbl"></div></div>
+    <div class="card"><h2><span class="ic">⚖️</span>Load · Kitni Bhaari Majority Pe Kaun Jeeta</h2><div class="tw" id="loadTbl"></div></div>
     <div class="card"><h2><span class="ic">⚖️</span>Majority vs Minority</h2><div class="tw" id="splitTbl"></div></div>
     <div class="card"><h2><span class="ic">👥</span>Clusters · Ek Taraf ke Groups</h2><div class="tw" id="sideTbl"></div></div>
     <div class="card"><h2><span class="ic">📜</span>Situations · Minority Kab Jeeti / Haari</h2><div class="tw" id="sitTbl"></div></div>
@@ -379,8 +380,8 @@
 </main>
 
 <!-- ?v= forces browsers / GitHub Pages cache to fetch the matching engine for this page version -->
-<script src="engine.js?v=42.2"></script>
-<script src="firebase-config.js?v=42.2"></script>
+<script src="engine.js?v=42.3"></script>
+<script src="firebase-config.js?v=42.3"></script>
 <script>
   // If the Firebase module never starts (no internet, or opened as a local file), say so instead of hanging.
   setTimeout(() => {
@@ -467,7 +468,8 @@ const baseFields = d => ({
 const MODEL_IDS = E.MODELS.map(x => x.id);
 function readSys(s) {
   if (!s || typeof s !== 'object' || !E.isOpen(s.pick) || !(s.conf >= 0.5 && s.conf <= 1) || !E.BUCKETS.some(b => b.lab === s.verdict)) return null;
-  const nums = o => !!o && typeof o === 'object' && MODEL_IDS.every(k => typeof o[k] === 'number' && isFinite(o[k]));
+  // locks from before the Load model (v42.3) have no 'load' entry: still valid, filled in at render time
+  const nums = o => !!o && typeof o === 'object' && MODEL_IDS.every(k => (k === 'load' && o[k] === undefined) || (typeof o[k] === 'number' && isFinite(o[k])));
   return {
     pick: s.pick, p: typeof s.p === 'number' && isFinite(s.p) ? s.p : (s.pick === 0 ? s.conf : 1 - s.conf),
     conf: s.conf, verdict: s.verdict, probs: nums(s.probs) ? { ...s.probs } : null, w: nums(s.w) ? { ...s.w } : null,
@@ -1105,12 +1107,14 @@ function renderAll(keepPickers) {
     // sniper as locked; a lock from before the sniper feature: worked out from the locked pick, confidence and star
     const sniper = typeof s.sniper === 'boolean' ? s.sniper : E.isSniper(s.conf, s.pick, star ? star.pick : null, r.m.preds.filter(E.isOpen).length);
     return { m: r.m, pred: { ...r.pred, pick: s.pick, p: s.p, conf: s.conf, verdict: s.verdict, star, sniper,
-      probs: s.probs || r.pred.probs, w: s.w || r.pred.w, insights: s.insights.length ? s.insights : r.pred.insights, locked: s.at || true } };
+      // a lock from before the Load model: its Load opinion comes from the walk-forward replay (earlier matches only),
+      // its Load weight is 0 (the model did not exist when the pick was made)
+      probs: s.probs ? { load: r.pred.probs.load, ...s.probs } : r.pred.probs, w: s.w ? { load: 0, ...s.w } : r.pred.w, insights: s.insights.length ? s.insights : r.pred.insights, locked: s.at || true } };
   });
   EV = E.evaluate(R.rows);
   renderKpis(); renderTable();
   if (keepPickers) renderPreview(); else renderPickers();
-  renderExperts(); renderRoleBest(); renderSplit(); renderSides(); renderSituations(); renderPatterns(); renderBuckets(); renderModels(); renderChart();
+  renderExperts(); renderRoleBest(); renderLoad(); renderSplit(); renderSides(); renderSituations(); renderPatterns(); renderBuckets(); renderModels(); renderChart();
   const teams = [...new Set(state.matches.flatMap(m => [m.t1, m.t2]))].sort();
   $('#teamList').innerHTML = teams.map(t => `<option value="${esc(t)}">`).join('');
 }
@@ -1307,8 +1311,8 @@ function detailsHtml(pred, m, full) {
   // 5. internal models: bar grows toward the team the model backs; faded = low weight
   const wmax = Math.max(...E.MODELS.map(md => pred.w[md.id] || 0)) || 1;
   const models = `<div class="wy-sec"><div class="wy-h"><span>🧠 Models</span><span><b style="color:var(--t0)">${esc(tn[0])}</b> ◀ ▶ <b style="color:var(--t1)">${esc(tn[1])}</b></span></div>
-    ${E.MODELS.map(md => {
-      const p = pred.probs[md.id], d = Math.min(1, Math.abs(p - 0.5) * 2) * 100, w = pred.w[md.id] || 0;
+    ${E.MODELS.filter(md => typeof pred.probs[md.id] === 'number').map(md => {
+      const p = pred.probs[md.id], d =Math.min(1, Math.abs(p - 0.5) * 2) * 100, w = pred.w[md.id] || 0;
       return `<div class="wy-mrow" style="opacity:${(0.35 + 0.65 * w / wmax).toFixed(2)}"><span class="wy-mn">${md.name}</span>
         <div class="dv"><div class="dvl"><i style="width:${p > 0.5 ? d.toFixed(1) : 0}%"></i></div><div class="dvr"><i style="width:${p < 0.5 ? d.toFixed(1) : 0}%"></i></div></div>
         <span class="wy-num mut">${pc0(w)}</span></div>`;
@@ -1364,6 +1368,28 @@ function renderSplit() {
       <td>${frac(sys.c, sys.n)}</td></tr>`;
   }).join('');
   $('#splitTbl').innerHTML = `<table><thead><tr><th>Split (open votes)</th><th>Matches</th><th>Majority jeeti</th><th>Minority jeeti</th><th>System accuracy</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// ⚖️ load level (share of open experts on the majority side): how often the majority / minority won, and the system
+function renderLoad() {
+  const S = R.S, sys = {};
+  R.rows.forEach(({ m, pred }) => {
+    if (!E.isDone(m)) return;
+    const ld = E.loadOf(m.preds); if (!ld) return;
+    const x = sys[ld.bucket.id] || (sys[ld.bucket.id] = { c: 0, n: 0, mc: 0 });
+    x.n++; if (pred.pick === m.result) x.c++; if (pred.pick === ld.majTeam) x.mc++;
+  });
+  const used = E.LOAD_BUCKETS.filter(b => S.load[b.id] && S.load[b.id].n);
+  if (!used.length) { $('#loadTbl').innerHTML = '<div class="empty">Abhi data nahi (load tab ginte hain jab 3+ experts open hon aur split barabar na ho)</div>'; return; }
+  const rows = used.map(b => {
+    const g = S.load[b.id], x = sys[b.id] || { c: 0, n: 0, mc: 0 };
+    return `<tr><td><b>${b.lab}</b></td><td>${g.n}${g.n < 5 ? ' <span class="small" style="color:var(--warn)">kam data</span>' : ''}</td>
+      <td>${frac(g.c, g.n)}</td><td>${frac(g.n - g.c, g.n)}</td>
+      <td>${x.n ? `${x.mc}/${x.n}` : '—'}</td><td>${frac(x.c, x.n)}</td></tr>`;
+  }).join('');
+  const w = R.w.load || 0;
+  $('#loadTbl').innerHTML = `<div class="wy-leg" style="margin:0 0 10px"><span>Load model ka wazan abhi <b>${pct(w)}</b> <span class="mut">(sahi chalega to apne aap badhega)</span></span></div>
+    <table><thead><tr><th>Load (majority side)</th><th>Matches</th><th>👥 Majority jeeti</th><th>👤 Minority jeeti</th><th>System ne majority di</th><th>System accuracy</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 // ranking on a smoothed rate (2 right + 2 wrong pretended), so 1/1 (60%) does not outrank 30/45 (65%);
